@@ -47,6 +47,11 @@ pub struct Directory<F> {
     /// which would make a lookup by walking the tree cost `O(siblings)`; the
     /// index makes it `O(1)` whatever shape the tree is in.
     name_index: FnvHashMap<(u32, (usize, String)), u32>,
+    /// Stream IDs of the storages whose sibling tree isn't in name order,
+    /// which Permissive accepts. Lookups go through `name_index` and don't
+    /// mind; inserting or removing walks the tree as a search tree, so
+    /// `repair_sibling_tree` rebuilds it first.
+    misordered: FnvHashSet<u32>,
 }
 
 impl<F> Directory<F> {
@@ -62,8 +67,9 @@ impl<F> Directory<F> {
             dir_sector_ids: Vec::new(),
             free_entries: Vec::new(),
             name_index: FnvHashMap::default(),
+            misordered: FnvHashSet::default(),
         };
-        directory.validate(validation)?;
+        directory.misordered = directory.validate(validation)?;
         directory.dir_sector_ids = directory
             .allocator
             .open_chain(dir_start_sector, SectorInit::Dir)?
@@ -77,7 +83,7 @@ impl<F> Directory<F> {
             .filter(|(_, entry)| entry.obj_type == ObjType::Unallocated)
             .map(|(stream_id, _)| stream_id as u32)
             .collect();
-        directory.build_name_index(validation)?;
+        directory.build_name_index();
         Ok(directory)
     }
 
@@ -105,10 +111,10 @@ impl<F> Directory<F> {
 
     /// Fills `name_index` from the sibling trees, visiting every entry once.
     ///
-    /// `validate` only compares each entry with its own siblings, which
-    /// doesn't rule out two entries in one storage having the same name.
-    /// Only one of them can be found by name, so Strict rejects that.
-    fn build_name_index(&mut self, validation: Validation) -> io::Result<()> {
+    /// Two entries in one storage with the same name break the name order,
+    /// which Strict rejects in `validate`; under Permissive one of them
+    /// can't be found by name.
+    fn build_name_index(&mut self) {
         let mut index = FnvHashMap::default();
         let mut stack = vec![(consts::ROOT_STREAM_ID, consts::ROOT_STREAM_ID)];
         while let Some((stream_id, parent_id)) = stack.pop() {
@@ -116,15 +122,7 @@ impl<F> Directory<F> {
             if stream_id != consts::ROOT_STREAM_ID {
                 let key =
                     (parent_id, internal::path::name_key(&dir_entry.name));
-                if index.insert(key, stream_id).is_some()
-                    && validation.is_strict()
-                {
-                    malformed!(
-                        "storage {:?} has more than one entry named {:?}",
-                        self.dir_entry(parent_id).name,
-                        dir_entry.name
-                    );
-                }
+                index.insert(key, stream_id);
             }
             for sibling in [dir_entry.left_sibling, dir_entry.right_sibling] {
                 if sibling != consts::NO_STREAM {
@@ -136,7 +134,6 @@ impl<F> Directory<F> {
             }
         }
         self.name_index = index;
-        Ok(())
     }
 
     pub fn version(&self) -> Version {
@@ -214,7 +211,13 @@ impl<F> Directory<F> {
         &mut self.dir_entries[stream_id as usize]
     }
 
-    fn validate(&self, validation: Validation) -> io::Result<()> {
+    /// Checks the directory tree, and returns the stream IDs of the storages
+    /// whose sibling tree isn't in name order (an error under Strict).
+    ///
+    /// Every entry is compared with the bounds its ancestors in the sibling
+    /// tree set, not only with its parent: insertion and removal search the
+    /// tree, which needs the whole tree in order.
+    fn validate(&self, validation: Validation) -> io::Result<FnvHashSet<u32>> {
         if self.dir_entries.is_empty() {
             malformed!("root entry is missing");
         }
@@ -226,9 +229,20 @@ impl<F> Directory<F> {
                 consts::MINI_SECTOR_LEN
             );
         }
+        let mut misordered = FnvHashSet::default();
         let mut visited = FnvHashSet::default();
-        let mut stack = vec![(consts::ROOT_STREAM_ID, false)];
-        while let Some((stream_id, parent_is_red)) = stack.pop() {
+        // Each node with whether its parent is red, the storage it is in,
+        // and the nodes its name must sort after and before (if any).
+        let mut stack = vec![(
+            consts::ROOT_STREAM_ID,
+            false,
+            consts::ROOT_STREAM_ID,
+            consts::NO_STREAM,
+            consts::NO_STREAM,
+        )];
+        while let Some((stream_id, parent_is_red, storage_id, lower, upper)) =
+            stack.pop()
+        {
             if visited.contains(&stream_id) {
                 malformed!("loop in tree");
             }
@@ -259,6 +273,35 @@ impl<F> Directory<F> {
             if parent_is_red && node_is_red && validation.is_strict() {
                 malformed!("RB tree has adjacent red nodes");
             }
+            // The spec also says siblings MUST be ordered by name, but some
+            // writers don't sort them the way it says (see
+            // https://github.com/mdsteele/rust-cfb/issues/104).
+            for (before, after) in [(lower, stream_id), (stream_id, upper)] {
+                if before == consts::NO_STREAM || after == consts::NO_STREAM {
+                    continue;
+                }
+                let before = &self.dir_entry(before).name;
+                let after = &self.dir_entry(after).name;
+                let ordering = internal::path::compare_names(before, after);
+                if ordering != Ordering::Less {
+                    if validation.is_strict() {
+                        if ordering == Ordering::Equal {
+                            malformed!(
+                                "storage {:?} has more than one entry \
+                                 named {:?}",
+                                self.dir_entry(storage_id).name,
+                                after
+                            );
+                        }
+                        malformed!(
+                            "name ordering, {:?} vs {:?}",
+                            before,
+                            after
+                        );
+                    }
+                    misordered.insert(storage_id);
+                }
+            }
             let left_sibling = dir_entry.left_sibling;
             if left_sibling != consts::NO_STREAM {
                 if left_sibling as usize >= self.dir_entries.len() {
@@ -269,17 +312,13 @@ impl<F> Directory<F> {
                         self.dir_entries.len()
                     );
                 }
-                let entry = &self.dir_entry(left_sibling);
-                if internal::path::compare_names(&entry.name, &dir_entry.name)
-                    != Ordering::Less
-                {
-                    malformed!(
-                        "name ordering, {:?} vs {:?}",
-                        dir_entry.name,
-                        entry.name
-                    );
-                }
-                stack.push((left_sibling, node_is_red));
+                stack.push((
+                    left_sibling,
+                    node_is_red,
+                    storage_id,
+                    lower,
+                    stream_id,
+                ));
             }
             let right_sibling = dir_entry.right_sibling;
             if right_sibling != consts::NO_STREAM {
@@ -289,17 +328,13 @@ impl<F> Directory<F> {
                          is {}",
                         right_sibling, self.dir_entries.len());
                 }
-                let entry = &self.dir_entry(right_sibling);
-                if internal::path::compare_names(&dir_entry.name, &entry.name)
-                    != Ordering::Less
-                {
-                    malformed!(
-                        "name ordering, {:?} vs {:?}",
-                        dir_entry.name,
-                        entry.name
-                    );
-                }
-                stack.push((right_sibling, node_is_red));
+                stack.push((
+                    right_sibling,
+                    node_is_red,
+                    storage_id,
+                    stream_id,
+                    upper,
+                ));
             }
             let child = dir_entry.child;
             if child != consts::NO_STREAM {
@@ -310,10 +345,16 @@ impl<F> Directory<F> {
                         self.dir_entries.len()
                     );
                 }
-                stack.push((child, false));
+                stack.push((
+                    child,
+                    false,
+                    stream_id,
+                    consts::NO_STREAM,
+                    consts::NO_STREAM,
+                ));
             }
         }
-        Ok(())
+        Ok(misordered)
     }
 
     /// Sets the color of a node, remembering it as needing to be written.
@@ -520,6 +561,99 @@ fn seek_within_dir_entry<'a, F: Seek>(
 }
 
 impl<F: Write + Seek> Directory<F> {
+    /// If the sibling tree of the storage `parent_id` isn't in name order,
+    /// rebuilds it as a balanced red-black tree in order and writes it, so
+    /// that it can be searched. Refuses a storage that has two entries with
+    /// the same name, which no order can tell apart.
+    ///
+    /// Insertion and removal do this themselves; a caller that changes the
+    /// file in other ways first, such as freeing a stream's sectors before
+    /// removing its entry, calls it up front so that a refusal comes before
+    /// anything has changed.
+    pub fn repair_sibling_tree(&mut self, parent_id: u32) -> io::Result<()> {
+        if !self.misordered.contains(&parent_id) {
+            return Ok(());
+        }
+        let mut children = Vec::new();
+        let mut stack = vec![self.dir_entry(parent_id).child];
+        while let Some(stream_id) = stack.pop() {
+            if stream_id == consts::NO_STREAM {
+                continue;
+            }
+            children.push(stream_id);
+            let dir_entry = self.dir_entry(stream_id);
+            stack.push(dir_entry.left_sibling);
+            stack.push(dir_entry.right_sibling);
+        }
+        children.sort_by(|&a, &b| {
+            internal::path::compare_names(
+                &self.dir_entry(a).name,
+                &self.dir_entry(b).name,
+            )
+        });
+        for pair in children.windows(2) {
+            let name = &self.dir_entry(pair[1]).name;
+            if internal::path::compare_names(
+                &self.dir_entry(pair[0]).name,
+                name,
+            ) == Ordering::Equal
+            {
+                invalid_data!(
+                    "Cannot modify storage {:?}: it has more than one entry \
+                     named {:?}",
+                    self.dir_entry(parent_id).name,
+                    name
+                );
+            }
+        }
+        // Splitting at the middle puts every leaf on the last two levels;
+        // coloring the nodes of the last level red (unless that is the root)
+        // gives every path the same number of black nodes.
+        let mut depth = 0;
+        while (1usize << depth) <= children.len() {
+            depth += 1;
+        }
+        let root = self.build_balanced(&children, 1, depth);
+        self.dir_entry_mut(parent_id).child = root;
+        // The parent's pointer goes last: until it is written, the parent
+        // still points at the old root. An error part way through can
+        // still leave a mix of old and new links, but `misordered` keeps
+        // the storage, so the next change writes all of them again.
+        for &stream_id in &children {
+            self.write_dir_entry(stream_id)?;
+        }
+        self.write_dir_entry(parent_id)?;
+        self.misordered.remove(&parent_id);
+        Ok(())
+    }
+
+    /// Links the sorted `stream_ids` into a balanced tree whose root is at
+    /// `depth` of a tree `max_depth` deep, and returns the root.
+    fn build_balanced(
+        &mut self,
+        stream_ids: &[u32],
+        depth: usize,
+        max_depth: usize,
+    ) -> u32 {
+        if stream_ids.is_empty() {
+            return consts::NO_STREAM;
+        }
+        let mid = stream_ids.len() / 2;
+        let left =
+            self.build_balanced(&stream_ids[..mid], depth + 1, max_depth);
+        let right =
+            self.build_balanced(&stream_ids[mid + 1..], depth + 1, max_depth);
+        let dir_entry = self.dir_entry_mut(stream_ids[mid]);
+        dir_entry.left_sibling = left;
+        dir_entry.right_sibling = right;
+        dir_entry.color = if depth == max_depth && depth > 1 {
+            Color::Red
+        } else {
+            Color::Black
+        };
+        stream_ids[mid]
+    }
+
     /// Allocates a new chain with one sector, and returns the starting sector
     /// number.
     pub fn begin_chain(&mut self, init: SectorInit) -> io::Result<u32> {
@@ -553,6 +687,7 @@ impl<F: Write + Seek> Directory<F> {
         debug_assert!(
             obj_type == ObjType::Storage || obj_type == ObjType::Stream
         );
+        self.repair_sibling_tree(parent_id)?;
         // Create a new directory entry.
         let stream_id = self.allocate_dir_entry()?;
         // 2.6.1 streams must have creation and modified time of 0
@@ -617,6 +752,7 @@ impl<F: Write + Seek> Directory<F> {
         parent_id: u32,
         name: &str,
     ) -> io::Result<()> {
+        self.repair_sibling_tree(parent_id)?;
         // Find the directory entry with the given name below the parent.
         let mut stream_ids = Vec::new();
         let mut stream_id = self.dir_entry(parent_id).child;
@@ -676,6 +812,9 @@ impl<F: Write + Seek> Directory<F> {
                 stream_id,
             );
             self.rekey_children(pred_entry.child, predecessor_id, stream_id);
+            if self.misordered.remove(&predecessor_id) {
+                self.misordered.insert(stream_id);
+            }
             *self.dir_entry_mut(stream_id) = pred_entry;
             stream_id = predecessor_id;
         }
@@ -770,6 +909,9 @@ impl<F: Write + Seek> Directory<F> {
     /// Deallocates the specified directory entry.
     fn free_dir_entry(&mut self, stream_id: u32) -> io::Result<()> {
         debug_assert_ne!(stream_id, consts::ROOT_STREAM_ID);
+        // A storage freed here is empty, and a stream has no children; but
+        // `validate` also checks below a stream that has a child pointer.
+        self.misordered.remove(&stream_id);
         let dir_entry = DirEntry::unallocated();
         dir_entry.write_to(&mut self.seek_to_dir_entry(stream_id)?)?;
         *self.dir_entry_mut(stream_id) = dir_entry;
@@ -1058,6 +1200,61 @@ mod tree_tests {
             }
         }
         (count, max_depth)
+    }
+
+    /// The number of black nodes on every path from `stream_id` down to a
+    /// missing child; panics if the paths don't agree.
+    fn black_height(
+        directory: &Directory<Cursor<Vec<u8>>>,
+        stream_id: u32,
+    ) -> usize {
+        if stream_id == consts::NO_STREAM {
+            return 0;
+        }
+        let entry = directory.dir_entry(stream_id);
+        let left = black_height(directory, entry.left_sibling);
+        let right = black_height(directory, entry.right_sibling);
+        assert_eq!(left, right, "black heights below {}", entry.name);
+        left + (entry.color == Color::Black) as usize
+    }
+
+    /// A sibling tree that is out of name order is rebuilt as a valid,
+    /// balanced red-black tree before an insertion, whatever its size.
+    #[test]
+    fn misordered_tree_is_rebuilt_before_insert() {
+        for count in 1..=70 {
+            let mut directory = make_directory();
+            let mut ids = Vec::new();
+            for i in 0..count {
+                ids.push(insert(
+                    &mut directory,
+                    consts::ROOT_STREAM_ID,
+                    &format!("Item{i:02}"),
+                ));
+            }
+            // Chain the entries as left siblings in ascending order: every
+            // left sibling sorts after its parent.
+            directory.dir_entry_mut(consts::ROOT_STREAM_ID).child = ids[0];
+            for (i, &id) in ids.iter().enumerate() {
+                let entry = directory.dir_entry_mut(id);
+                entry.left_sibling =
+                    ids.get(i + 1).copied().unwrap_or(consts::NO_STREAM);
+                entry.right_sibling = consts::NO_STREAM;
+                entry.color = Color::Black;
+            }
+            directory.misordered.insert(consts::ROOT_STREAM_ID);
+
+            insert(&mut directory, consts::ROOT_STREAM_ID, "Item");
+            assert!(directory.misordered.is_empty());
+            let (nodes, depth) =
+                check_tree(&directory, consts::ROOT_STREAM_ID);
+            assert_eq!(nodes, count + 1);
+            assert!(depth <= max_red_black_depth(nodes), "{} entries", count);
+            black_height(
+                &directory,
+                directory.dir_entry(consts::ROOT_STREAM_ID).child,
+            );
+        }
     }
 
     fn max_red_black_depth(count: usize) -> usize {

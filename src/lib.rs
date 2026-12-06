@@ -1056,6 +1056,18 @@ impl<F: Read + Write + Seek> CompoundFile<F> {
 
     fn remove_storage_all_with_path(&mut self, path: &Path) -> io::Result<()> {
         let mut stack = self.walk_storage(path)?.collect::<Vec<Entry>>();
+        // Put every sibling tree below `path` in order first, so that a
+        // storage that can't be changed stops this before anything is
+        // removed.
+        for entry in &stack {
+            if entry.is_stream() {
+                continue;
+            }
+            let names = internal::path::name_chain_from_path(entry.path())?;
+            if let Some(stream_id) = self.stream_id_for_name_chain(&names) {
+                self.minialloc_mut().repair_sibling_tree(stream_id)?;
+            }
+        }
         while let Some(entry) = stack.pop() {
             if entry.is_stream() {
                 self.remove_stream_with_path(entry.path())?;
@@ -1193,14 +1205,17 @@ impl<F: Read + Write + Seek> CompoundFile<F> {
             )
         };
         self.minialloc().check_not_shared(stream_id)?;
+        debug_assert!(!names.is_empty());
+        let name = names.pop().unwrap();
+        let parent_id = self.stream_id_for_name_chain(&names).unwrap();
+        // Removing the entry can fail when its storage's sibling tree can't
+        // be put in order; find that out before the sectors are freed.
+        self.minialloc_mut().repair_sibling_tree(parent_id)?;
         if is_in_mini_stream {
             self.minialloc_mut().free_mini_chain(start_sector_id)?;
         } else {
             self.minialloc_mut().free_chain(start_sector_id)?;
         }
-        debug_assert!(!names.is_empty());
-        let name = names.pop().unwrap();
-        let parent_id = self.stream_id_for_name_chain(&names).unwrap();
         self.minialloc_mut().remove_dir_entry(parent_id, name)?;
         Ok(())
     }
