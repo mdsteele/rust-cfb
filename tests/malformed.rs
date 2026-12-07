@@ -835,3 +835,69 @@ fn streams_sharing_the_end_of_a_chain() {
 fn streams_sharing_a_mini_chain() {
     check_streams_sharing_a_chain(1000, 0);
 }
+
+/// Creates a V3 file with a stream big enough to need `num_fat_sectors` FAT
+/// sectors.
+fn file_needing_fat_sectors(num_fat_sectors: usize) -> Vec<u8> {
+    let mut cfb = CompoundFile::create_with_version(
+        cfb::Version::V3,
+        Cursor::new(Vec::new()),
+    )
+    .unwrap();
+    let len = (num_fat_sectors - 1) * 128 * 512;
+    cfb.create_stream("/data").unwrap().write_all(&vec![7; len]).unwrap();
+    cfb.flush().unwrap();
+    let bytes = cfb.into_inner().into_inner();
+    assert_eq!(le_u32(&bytes, 44) as usize, num_fat_sectors);
+    bytes
+}
+
+fn open_error(bytes: &[u8], strict: bool) -> String {
+    let cursor = Cursor::new(bytes.to_vec());
+    let result = if strict {
+        CompoundFile::open_strict(cursor)
+    } else {
+        CompoundFile::open(cursor)
+    };
+    match result {
+        Ok(_) => panic!("opening the truncated file succeeded"),
+        Err(error) => error.to_string(),
+    }
+}
+
+#[test]
+fn truncated_before_a_fat_sector() {
+    let mut bytes = file_needing_fat_sectors(2);
+    let second_fat_sector = le_u32(&bytes, 80);
+    let start = (second_fat_sector as usize + 1) * 512;
+    bytes.truncate(start);
+    for strict in [false, true] {
+        assert_eq!(
+            open_error(&bytes, strict),
+            format!(
+                "File is truncated: FAT sector {} starts at byte {}, but \
+                 the file is only {} bytes long",
+                second_fat_sector, start, start
+            )
+        );
+    }
+}
+
+#[test]
+fn truncated_before_a_difat_sector() {
+    // The header lists 109 FAT sectors; the 110th needs a DIFAT sector.
+    let mut bytes = file_needing_fat_sectors(110);
+    let first_difat_sector = le_u32(&bytes, 68);
+    let start = (first_difat_sector as usize + 1) * 512;
+    bytes.truncate(start);
+    for strict in [false, true] {
+        assert_eq!(
+            open_error(&bytes, strict),
+            format!(
+                "File is truncated: DIFAT sector {} starts at byte {}, but \
+                 the file is only {} bytes long",
+                first_difat_sector, start, start
+            )
+        );
+    }
+}

@@ -483,12 +483,12 @@ impl<F: Read + Seek> CompoundFile<F> {
                     current_difat_sector
                 );
             } else if current_difat_sector >= num_sectors {
-                invalid_data!(
-                    "DIFAT chain includes sector index {}, but sector count \
-                     is only {}",
+                return Err(past_end_of_file(
+                    "DIFAT sector",
                     current_difat_sector,
-                    num_sectors
-                );
+                    header.version,
+                    inner_len,
+                ));
             }
             if seen_sector_ids.contains(&current_difat_sector) {
                 invalid_data!(
@@ -565,11 +565,12 @@ impl<F: Read + Seek> CompoundFile<F> {
         let mut seen_fat_sectors = FnvHashSet::default();
         for &sector_index in difat.iter() {
             if sector_index >= num_sectors {
-                invalid_data!(
-                    "DIFAT refers to sector {}, but sector count is only {}",
+                return Err(past_end_of_file(
+                    "FAT sector",
                     sector_index,
-                    num_sectors
-                );
+                    header.version,
+                    inner_len,
+                ));
             }
             // A DIFAT that lists the same FAT sector many times would
             // otherwise make the FAT far larger than the file itself (see
@@ -1343,6 +1344,25 @@ impl<T: Write> WriteLeNumber for T {}
 fn le_u32s(buf: &[u8]) -> impl Iterator<Item = u32> + '_ {
     buf.chunks_exact(size_of::<u32>())
         .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+}
+
+/// The error for a DIFAT or FAT sector that starts past the end of the
+/// file, which is what a truncated file looks like.
+fn past_end_of_file(
+    what: &str,
+    sector: u32,
+    version: Version,
+    file_len: u64,
+) -> io::Error {
+    let start = (sector as u64 + 1) * version.sector_len() as u64;
+    io::Error::new(
+        io::ErrorKind::InvalidData,
+        format!(
+            "File is truncated: {} {} starts at byte {}, but the file is \
+             only {} bytes long",
+            what, sector, start, file_len
+        ),
+    )
 }
 
 //===========================================================================//
