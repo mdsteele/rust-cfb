@@ -400,6 +400,12 @@ impl<F: Write + Seek> MiniAllocator<F> {
         self.directory.insert_dir_entry(parent_id, name, obj_type)
     }
 
+    /// Puts the sibling tree of `parent_id` in name order if it isn't, or
+    /// refuses if it can't be; see `Directory::repair_sibling_tree`.
+    pub fn repair_sibling_tree(&mut self, parent_id: u32) -> io::Result<()> {
+        self.directory.repair_sibling_tree(parent_id)
+    }
+
     /// Removes a directory entry from the tree and deallocates it.
     pub fn remove_dir_entry(
         &mut self,
