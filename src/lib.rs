@@ -602,6 +602,18 @@ impl<F: Read + Seek> CompoundFile<F> {
         // sectors in the file.
         // Files have been seen with erroneous other types of sectors beyond
         // EOF, so strip those as well.
+        // Entries past the end of the file must be free; under Permissive,
+        // ones that aren't are dropped below, and freed in the file once
+        // the FAT changes.
+        let stale_tail_end = if fat.len() > num_sectors as usize
+            && fat[num_sectors as usize..]
+                .iter()
+                .any(|&entry| entry != consts::FREE_SECTOR)
+        {
+            fat.len() as u32
+        } else {
+            0
+        };
         if !validation.is_strict() {
             while fat.len() > num_sectors as usize {
                 if fat.last() == Some(&0)
@@ -627,6 +639,7 @@ impl<F: Read + Seek> CompoundFile<F> {
 
         let mut allocator =
             Allocator::new(sectors, difat_sector_ids, difat, fat, validation)?;
+        allocator.set_stale_tail_end(stale_tail_end);
 
         // Read in directory.
         let mut dir_entries = Vec::<DirEntry>::new();

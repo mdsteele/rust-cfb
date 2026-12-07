@@ -32,6 +32,15 @@ pub struct Allocator<F> {
     /// handed to the next `Chain` opened for the same start sector, which
     /// gives it back when dropped; any FAT change discards it.
     chain_cache: Option<(u32, Vec<u32>)>,
+    /// FAT entries that Permissive validation changed in memory, and that
+    /// still hold their old value in the file. They are written before the
+    /// FAT is first changed: a pointer left there could otherwise become
+    /// valid again once the sector it points at is allocated.
+    repaired: Vec<u32>,
+    /// The end of FAT entries past the end of the file that were not free
+    /// in the file, and that Permissive dropped from the FAT; they are
+    /// written as free along with `repaired`. Zero if there are none.
+    stale_tail_end: u32,
 }
 
 impl<F> Allocator<F> {
@@ -49,6 +58,8 @@ impl<F> Allocator<F> {
             fat,
             free_sectors: Vec::new(),
             chain_cache: None,
+            repaired: Vec::new(),
+            stale_tail_end: 0,
         };
         alloc.validate(validation)?;
         Ok(alloc)
@@ -56,6 +67,23 @@ impl<F> Allocator<F> {
 
     pub fn version(&self) -> Version {
         self.sectors.version()
+    }
+
+    /// Remembers that FAT entry `index` was repaired in memory. An entry
+    /// past the FAT sectors in the file has nowhere to be written; the FAT
+    /// is only padded to cover it.
+    fn record_repair(&mut self, index: u32) {
+        let fat_entries_per_sector =
+            self.sectors.sector_len() / size_of::<u32>();
+        if (index as usize) < self.difat.len() * fat_entries_per_sector {
+            self.repaired.push(index);
+        }
+    }
+
+    /// Notes that the FAT in the file has entries up to `end` that are past
+    /// the end of the file and not free; see `stale_tail_end`.
+    pub fn set_stale_tail_end(&mut self, end: u32) {
+        self.stale_tail_end = end;
     }
 
     pub fn inner(&self) -> &F {
@@ -129,7 +157,8 @@ impl<F> Allocator<F> {
             // there; any chain running into them gets ended below.
             self.fat.truncate(self.sectors.num_sectors() as usize);
         }
-        for &difat_sector in self.difat_sector_ids.iter() {
+        for i in 0..self.difat_sector_ids.len() {
+            let difat_sector = self.difat_sector_ids[i];
             let difat_sector_index = difat_sector as usize;
             let Some(sector) = self.fat.get_mut(difat_sector_index) else {
                 malformed!(
@@ -138,15 +167,19 @@ impl<F> Allocator<F> {
                     difat_sector
                 );
             };
-            if *sector != consts::DIFAT_SECTOR && validation.is_strict() {
-                malformed!(
-                    "DIFAT sector {} is not marked as such in the FAT",
-                    difat_sector
-                );
+            if *sector != consts::DIFAT_SECTOR {
+                if validation.is_strict() {
+                    malformed!(
+                        "DIFAT sector {} is not marked as such in the FAT",
+                        difat_sector
+                    );
+                }
+                *sector = consts::DIFAT_SECTOR;
+                self.record_repair(difat_sector);
             }
-            *sector = consts::DIFAT_SECTOR;
         }
-        for &fat_sector in self.difat.iter() {
+        for i in 0..self.difat.len() {
+            let fat_sector = self.difat[i];
             let fat_sector_index = fat_sector as usize;
             let Some(sector) = self.fat.get_mut(fat_sector_index) else {
                 malformed!(
@@ -155,13 +188,16 @@ impl<F> Allocator<F> {
                     fat_sector
                 );
             };
-            if *sector != consts::FAT_SECTOR && validation.is_strict() {
-                malformed!(
-                    "FAT sector {} is not marked as such in the FAT",
-                    fat_sector
-                );
+            if *sector != consts::FAT_SECTOR {
+                if validation.is_strict() {
+                    malformed!(
+                        "FAT sector {} is not marked as such in the FAT",
+                        fat_sector
+                    );
+                }
+                *sector = consts::FAT_SECTOR;
+                self.record_repair(fat_sector);
             }
-            *sector = consts::FAT_SECTOR;
         }
         let mut pointees = FnvHashSet::default();
         for from_sector in 0..self.fat.len() {
@@ -180,6 +216,7 @@ impl<F> Allocator<F> {
                     // that actually runs through this sector is affected
                     // (it gets truncated), rather than the whole file.
                     self.fat[from_sector] = consts::END_OF_CHAIN;
+                    self.record_repair(from_sector as u32);
                     continue;
                 }
                 if pointees.contains(&to_sector) {
@@ -190,6 +227,7 @@ impl<F> Allocator<F> {
                     // here, as above, so that the chain that got there first
                     // keeps its sectors and only this one is truncated.
                     self.fat[from_sector] = consts::END_OF_CHAIN;
+                    self.record_repair(from_sector as u32);
                     continue;
                 }
                 pointees.insert(to_sector);
@@ -399,6 +437,7 @@ impl<F: Write + Seek> Allocator<F> {
     /// that change to the underlying file, one write per FAT sector
     /// touched.  The entries must already exist.
     fn set_fat_run(&mut self, index: u32, values: &[u32]) -> io::Result<()> {
+        self.write_repaired_fat_entries()?;
         let fat_entries_per_sector =
             self.sectors.sector_len() / size_of::<u32>();
         let mut done = 0;
@@ -523,8 +562,40 @@ impl<F: Write + Seek> Allocator<F> {
     /// underlying file.  The `index` must be <= `self.fat.len()`.
     fn set_fat(&mut self, index: u32, value: u32) -> io::Result<()> {
         self.chain_cache = None;
+        self.write_repaired_fat_entries()?;
+        debug_assert!(index as usize <= self.fat.len());
+        self.write_fat_entry(index, value)?;
         let index = index as usize;
-        debug_assert!(index <= self.fat.len());
+        if index == self.fat.len() {
+            self.fat.push(value);
+        } else {
+            self.fat[index] = value;
+        }
+        Ok(())
+    }
+
+    /// Writes the FAT entries that validation repaired in memory, and frees
+    /// the stale tail, the first time this is called. An entry leaves the
+    /// list only once written, so after an error the next call goes on.
+    fn write_repaired_fat_entries(&mut self) -> io::Result<()> {
+        while let Some(&index) = self.repaired.last() {
+            self.write_fat_entry(index, self.fat[index as usize])?;
+            self.repaired.pop();
+        }
+        // Entries below the FAT's length are in use, or about to be
+        // written by the caller.
+        while self.stale_tail_end as usize > self.fat.len() {
+            let index = self.stale_tail_end - 1;
+            self.write_fat_entry(index, consts::FREE_SECTOR)?;
+            self.stale_tail_end = index;
+        }
+        self.stale_tail_end = 0;
+        Ok(())
+    }
+
+    /// Writes `value` to FAT entry `index` in the underlying file only.
+    fn write_fat_entry(&mut self, index: u32, value: u32) -> io::Result<()> {
+        let index = index as usize;
         let fat_entries_per_sector =
             self.sectors.sector_len() / size_of::<u32>();
         let fat_sector_id = self.difat[index / fat_entries_per_sector];
@@ -532,13 +603,7 @@ impl<F: Write + Seek> Allocator<F> {
         let mut sector = self
             .sectors
             .seek_within_sector(fat_sector_id, offset_within_sector)?;
-        sector.write_le_u32(value)?;
-        if index == self.fat.len() {
-            self.fat.push(value);
-        } else {
-            self.fat[index] = value;
-        }
-        Ok(())
+        sector.write_le_u32(value)
     }
 
     /// Flushes all changes to the underlying file.
@@ -808,6 +873,94 @@ mod tests {
 }
 
 //===========================================================================//
+
+#[cfg(test)]
+mod repair_tests {
+    use super::Allocator;
+    use crate::internal::{consts, SectorInit, Sectors, Validation, Version};
+    use std::io::Cursor;
+
+    /// A V3 file whose FAT holds `fat`, in the sectors `difat` lists, with
+    /// `difat_sectors` as DIFAT sectors; the bytes in the file are zero.
+    fn make_allocator(
+        difat_sectors: Vec<u32>,
+        difat: Vec<u32>,
+        fat: Vec<u32>,
+    ) -> Allocator<Cursor<Vec<u8>>> {
+        let version = Version::V3;
+        let data_len = (fat.len() + 1) * version.sector_len();
+        let sectors = Sectors::new(
+            version,
+            data_len as u64,
+            Cursor::new(vec![0; data_len]),
+        );
+        Allocator::new(
+            sectors,
+            difat_sectors,
+            difat,
+            fat,
+            Validation::Permissive,
+        )
+        .unwrap()
+    }
+
+    /// FAT entry `index` as the file holds it; FAT sector 0 only.
+    fn entry_in_file(
+        allocator: &Allocator<Cursor<Vec<u8>>>,
+        index: usize,
+    ) -> u32 {
+        let bytes = allocator.inner().get_ref();
+        let offset = 512 + 4 * index;
+        let mut word = [0; 4];
+        word.copy_from_slice(&bytes[offset..offset + 4]);
+        u32::from_le_bytes(word)
+    }
+
+    /// Repairs are kept until the FAT first changes, then written once.
+    #[test]
+    fn repairs_are_written_on_the_first_change() {
+        // Sector 1 points past the end of the FAT; sector 2 is the DIFAT
+        // sector, not marked as such.
+        let fat = vec![
+            consts::FAT_SECTOR,
+            5,
+            consts::END_OF_CHAIN,
+            consts::FREE_SECTOR,
+        ];
+        let mut allocator = make_allocator(vec![2], vec![0], fat);
+        assert_eq!(allocator.fat[1], consts::END_OF_CHAIN);
+        assert_eq!(allocator.fat[2], consts::DIFAT_SECTOR);
+        let mut repaired = allocator.repaired.clone();
+        repaired.sort_unstable();
+        assert_eq!(repaired, vec![1, 2]);
+
+        // Reading writes nothing.
+        allocator.next(1).unwrap();
+        allocator.open_chain(1, SectorInit::Zero).unwrap();
+        assert_eq!(entry_in_file(&allocator, 1), 0);
+        assert_eq!(entry_in_file(&allocator, 2), 0);
+
+        let sector = allocator.begin_chain(SectorInit::Zero).unwrap();
+        assert_eq!(sector, 3);
+        assert!(allocator.repaired.is_empty());
+        assert_eq!(entry_in_file(&allocator, 1), consts::END_OF_CHAIN);
+        assert_eq!(entry_in_file(&allocator, 2), consts::DIFAT_SECTOR);
+        assert_eq!(entry_in_file(&allocator, 3), consts::END_OF_CHAIN);
+    }
+
+    /// A FAT sector whose own entry is past the FAT sectors in the file
+    /// (the FAT is padded to cover it) is marked in memory, with nothing
+    /// to write.
+    #[test]
+    fn a_repair_past_the_fat_in_the_file_is_not_recorded() {
+        let mut fat = vec![consts::FREE_SECTOR; 130];
+        fat[1] = consts::END_OF_CHAIN;
+        let mut allocator = make_allocator(vec![], vec![129], fat);
+        assert_eq!(allocator.fat[129], consts::FAT_SECTOR);
+        assert!(allocator.repaired.is_empty());
+        allocator.free_chain(1).unwrap();
+    }
+}
 
 #[cfg(test)]
 mod extend_tests {

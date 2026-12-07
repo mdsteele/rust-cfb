@@ -41,6 +41,13 @@ pub struct MiniAllocator<F> {
     /// directory, MiniFAT or mini stream) uses as well.  These can be read,
     /// but not changed or removed.
     shared_streams: FnvHashSet<u32>,
+    /// MiniFAT entries that Permissive validation changed in memory, and
+    /// that still hold their old value in the file; written before the
+    /// MiniFAT is first changed, as `Allocator` does for the FAT.
+    repaired: Vec<u32>,
+    /// MiniFAT entries past the end of the mini stream that Permissive
+    /// dropped, `start..end`; written as free along with `repaired`.
+    stale_tail: (u32, u32),
 }
 
 impl<F> MiniAllocator<F> {
@@ -58,6 +65,8 @@ impl<F> MiniAllocator<F> {
             mini_stream_sectors: None,
             minifat_sectors: None,
             shared_streams: FnvHashSet::default(),
+            repaired: Vec::new(),
+            stale_tail: (0, 0),
         };
         minialloc.validate(validation)?;
         Ok(minialloc)
@@ -147,6 +156,10 @@ impl<F> MiniAllocator<F> {
                 root_stream_mini_sectors
             );
             } else {
+                self.stale_tail = (
+                    root_stream_mini_sectors as u32,
+                    self.minifat.len() as u32,
+                );
                 self.minifat.truncate(root_stream_mini_sectors as usize);
             }
         }
@@ -167,6 +180,7 @@ impl<F> MiniAllocator<F> {
                     // As in the FAT, end the chain here so that only a chain
                     // running through this mini sector is truncated.
                     self.minifat[from_mini_sector] = consts::END_OF_CHAIN;
+                    self.repaired.push(from_mini_sector as u32);
                     continue;
                 }
                 if pointees.contains(&to_mini_sector) {
@@ -177,6 +191,7 @@ impl<F> MiniAllocator<F> {
                         );
                     }
                     self.minifat[from_mini_sector] = consts::END_OF_CHAIN;
+                    self.repaired.push(from_mini_sector as u32);
                     continue;
                 }
                 pointees.insert(to_mini_sector);
@@ -643,6 +658,42 @@ impl<F: Write + Seek> MiniAllocator<F> {
         index: u32,
         values: &[u32],
     ) -> io::Result<()> {
+        self.write_repaired_minifat_entries()?;
+        self.write_minifat_run(index, values)?;
+        let index = index as usize;
+        self.minifat[index..index + values.len()].copy_from_slice(values);
+        Ok(())
+    }
+
+    /// Writes the MiniFAT entries that validation repaired in memory, and
+    /// frees the stale tail, the first time this is called. An entry
+    /// leaves the list only once written, so after an error the next call
+    /// goes on.
+    fn write_repaired_minifat_entries(&mut self) -> io::Result<()> {
+        while let Some(&index) = self.repaired.last() {
+            let value = self.minifat[index as usize];
+            self.write_minifat_run(index, &[value])?;
+            self.repaired.pop();
+        }
+        // Entries below the MiniFAT's length are in use, or about to be
+        // written by the caller.
+        let (start, end) = self.stale_tail;
+        let start = start.max(self.minifat.len() as u32);
+        if start < end {
+            let free = vec![consts::FREE_SECTOR; (end - start) as usize];
+            self.write_minifat_run(start, &free)?;
+        }
+        self.stale_tail = (0, 0);
+        Ok(())
+    }
+
+    /// Writes `values` to the MiniFAT entries from `index` on in the
+    /// underlying file only, one write per MiniFAT sector touched.
+    fn write_minifat_run(
+        &mut self,
+        index: u32,
+        values: &[u32],
+    ) -> io::Result<()> {
         let entries_per_sector =
             self.directory.sector_len() / size_of::<u32>();
         let mut done = 0;
@@ -670,8 +721,6 @@ impl<F: Write + Seek> MiniAllocator<F> {
                 (index_within_sector * size_of::<u32>()) as u64,
             )?;
             sector.write_all(&bytes)?;
-            self.minifat[minifat_index..minifat_index + count]
-                .copy_from_slice(&values[done..done + count]);
             done += count;
         }
         Ok(())
