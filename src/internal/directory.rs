@@ -144,6 +144,10 @@ impl<F> Directory<F> {
         self.allocator.inner()
     }
 
+    pub fn range_lock_sector(&self) -> Option<u32> {
+        self.allocator.range_lock_sector()
+    }
+
     pub fn sector_len(&self) -> usize {
         self.allocator.sector_len()
     }

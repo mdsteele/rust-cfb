@@ -278,6 +278,24 @@ impl<F> MiniAllocator<F> {
                 }
             }
         }
+        if let Some(sector_id) = self.directory.range_lock_sector() {
+            if let Some(&stream_id) = claimed.get(&sector_id) {
+                if validation.is_strict() {
+                    if stream_id == consts::NO_STREAM {
+                        invalid_data!(
+                            "The directory, MiniFAT or mini stream uses the \
+                             range lock sector {}",
+                            sector_id
+                        );
+                    }
+                    invalid_data!(
+                        "Stream {:?} uses the range lock sector {}",
+                        self.directory.dir_entry(stream_id).name,
+                        sector_id
+                    );
+                }
+            }
+        }
         Ok(())
     }
 

@@ -17,6 +17,10 @@ pub const MINI_STREAM_CUTOFF: u32 = 4096;
 /// last sector starting 64 KiB before 2 GB, well clear of the range lock
 /// sector (section 2.8).
 pub const MAX_V3_FILE_LEN: u64 = 0x7fff_0200;
+/// File offsets from here to 0x7FFFFFFF are locked by Windows to coordinate
+/// access to the file (MS-CFB section 2.8), so the sector holding them must
+/// not hold data.
+pub const RANGE_LOCK_OFFSET: u64 = 0x7fff_ff00;
 
 // Constants for FAT entries:
 pub const MAX_REGULAR_SECTOR: u32 = 0xfffffffa;

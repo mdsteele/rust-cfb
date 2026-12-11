@@ -106,6 +106,18 @@ impl<F> Allocator<F> {
         self.sectors.inner()
     }
 
+    /// The sector holding the range lock bytes (MS-CFB section 2.8).
+    fn range_lock_sector_id(&self) -> u32 {
+        (consts::RANGE_LOCK_OFFSET / self.sector_len() as u64 - 1) as u32
+    }
+
+    /// The range lock sector, if the file goes past it: it must then be
+    /// marked `END_OF_CHAIN` in the FAT and not be used.
+    pub fn range_lock_sector(&self) -> Option<u32> {
+        let sector_id = self.range_lock_sector_id();
+        (self.fat.len() as u64 > sector_id as u64 + 1).then_some(sector_id)
+    }
+
     pub fn sector_len(&self) -> usize {
         self.sectors.sector_len()
     }
@@ -252,13 +264,30 @@ impl<F> Allocator<F> {
             }
         }
 
+        if let Some(sector_id) = self.range_lock_sector() {
+            let entry = self.fat[sector_id as usize];
+            if entry != consts::END_OF_CHAIN && validation.is_strict() {
+                malformed!(
+                    "range lock sector {} is marked 0x{:08X}, not \
+                     END_OF_CHAIN",
+                    sector_id,
+                    entry
+                );
+            }
+        }
+
+        // The range lock sector is never handed out, even where a file
+        // wrongly marks it free.
+        let range_lock_sector_id = self.range_lock_sector_id();
         self.free_sectors.clear();
         // A file can have more sectors than its FAT sectors describe; the
         // FAT is padded with free entries for them, but those entries have
         // nowhere to be written, so the sectors are not handed out.
         let covered = self.fat_entries_in_file();
         for (idx, &entry) in self.fat.iter().enumerate().take(covered) {
-            if entry == consts::FREE_SECTOR {
+            if entry == consts::FREE_SECTOR
+                && idx as u32 != range_lock_sector_id
+            {
                 self.free_sectors.push(idx as u32);
             }
         }
@@ -464,6 +493,21 @@ impl<F: Write + Seek> Allocator<F> {
         if self.fat.len() == self.fat_entries_in_file() {
             self.append_fat_sector()?;
         }
+        // Growing past the range lock sector allocates it, marked
+        // END_OF_CHAIN, as no data may go there (MS-CFB section 2.8).  It is
+        // never at a multiple of the FAT entries per sector, so it never
+        // needs a FAT sector of its own here.
+        let range_lock_sector_id = self.range_lock_sector_id();
+        if self.fat.len() == range_lock_sector_id as usize {
+            self.sectors
+                .init_sector(range_lock_sector_id, SectorInit::Zero)?;
+            self.set_fat(range_lock_sector_id, consts::END_OF_CHAIN)?;
+        } else if self.fat.get(range_lock_sector_id as usize)
+            == Some(&consts::FREE_SECTOR)
+        {
+            // A file that ended with a free range lock sector.
+            self.set_fat(range_lock_sector_id, consts::END_OF_CHAIN)?;
+        }
         let new_sector = self.fat.len() as u32;
         self.fat.push(consts::END_OF_CHAIN);
         Ok(new_sector)
@@ -649,6 +693,12 @@ impl<F: Write + Seek> Allocator<F> {
     fn free_sector(&mut self, sector_id: u32) -> io::Result<()> {
         if self.fat.get(sector_id as usize) == Some(&consts::FREE_SECTOR) {
             invalid_input!("sector {} freed twice", sector_id);
+        }
+        if sector_id == self.range_lock_sector_id() {
+            // A file that wrongly used the range lock sector: release it
+            // the way it should have been all along.
+            self.set_fat(sector_id, consts::END_OF_CHAIN)?;
+            return Ok(());
         }
         self.set_fat(sector_id, consts::FREE_SECTOR)?;
         self.free_sectors.push(sector_id);
