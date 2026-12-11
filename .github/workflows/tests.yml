@@ -41,3 +41,7 @@ jobs:
         run: cargo fmt --all -- --check
       - name: Cargo clippy
         run: cargo clippy --all-features --all-targets -- -D warnings
+      - name: Fuzz targets fmt
+        run: cargo fmt --manifest-path fuzz/Cargo.toml -- --check
+      - name: Fuzz targets clippy
+        run: cargo clippy --manifest-path fuzz/Cargo.toml --bins -- -D warnings

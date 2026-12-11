@@ -16,7 +16,9 @@ fuzz_target!(|data: &[u8]| {
     let mut model: HashMap<String, Option<Vec<u8>>> = HashMap::new();
     let storages = ["/", "/A", "/B", "/A/C"];
     let mut bytes = data.iter().copied();
-    while let (Some(op), Some(n1), Some(n2)) = (bytes.next(), bytes.next(), bytes.next()) {
+    while let (Some(op), Some(n1), Some(n2)) =
+        (bytes.next(), bytes.next(), bytes.next())
+    {
         let parent = storages[(n1 % 4) as usize];
         // Names: a small alphabet with case variants, so that the same name
         // in different cases and near-duplicates come up often.
@@ -28,14 +30,20 @@ fuzz_target!(|data: &[u8]| {
             4 => format!("{}", char::from(b'a' + n1 % 26)),
             _ => format!("x{}y{}", n1 % 7, n2 % 5),
         };
-        let path = if parent == "/" { format!("/{name}") } else { format!("{parent}/{name}") };
+        let path = if parent == "/" {
+            format!("/{name}")
+        } else {
+            format!("{parent}/{name}")
+        };
         let key = path.to_uppercase();
         match op % 5 {
-            0 | 1 | 2 => {
+            0..=2 => {
                 // Storages must exist first; skip creating under a missing one.
                 // The parent must exist and be a storage (a stream of that
                 // name, in any case, is not one).
-                if parent != "/" && model.get(&parent.to_uppercase()) != Some(&None) {
+                if parent != "/"
+                    && model.get(&parent.to_uppercase()) != Some(&None)
+                {
                     continue;
                 }
                 if model.get(&key).map(|e| e.is_none()).unwrap_or(false) {
@@ -43,7 +51,8 @@ fuzz_target!(|data: &[u8]| {
                 }
                 let len = (op as usize) * 700 + n2 as usize * 3; // 0..~2100 + up to 765
                 let len = if n1 % 5 == 0 { len * 4 } else { len }; // sometimes past the mini cutoff
-                let content: Vec<u8> = (0..len).map(|i| (i as u8) ^ n1).collect();
+                let content: Vec<u8> =
+                    (0..len).map(|i| (i as u8) ^ n1).collect();
                 let mut stream = comp.create_stream(&path).unwrap();
                 stream.write_all(&content).unwrap();
                 drop(stream);
@@ -58,7 +67,9 @@ fuzz_target!(|data: &[u8]| {
             _ => {
                 // Create one of the fixed storages if missing.
                 let storage = storages[1 + (n2 % 3) as usize];
-                let parent_ok = storage == "/A" || storage == "/B" || model.get("/A") == Some(&None);
+                let parent_ok = storage == "/A"
+                    || storage == "/B"
+                    || model.get("/A") == Some(&None);
                 if parent_ok && !model.contains_key(&storage.to_uppercase()) {
                     comp.create_storage(storage).unwrap();
                     model.insert(storage.to_uppercase(), None);
@@ -68,7 +79,8 @@ fuzz_target!(|data: &[u8]| {
     }
     comp.flush().unwrap();
     let bytes = comp.into_inner().into_inner();
-    let mut comp = CompoundFile::open_strict(Cursor::new(bytes)).expect("strict reopen");
+    let mut comp =
+        CompoundFile::open_strict(Cursor::new(bytes)).expect("strict reopen");
     let entries: Vec<(String, bool)> = comp
         .walk()
         .map(|e| (e.path().to_str().unwrap().to_string(), e.is_stream()))
@@ -83,7 +95,10 @@ fuzz_target!(|data: &[u8]| {
             Some(Some(content)) => {
                 assert!(is_stream, "{path}");
                 let mut back = Vec::new();
-                comp.open_stream(&path).unwrap().read_to_end(&mut back).unwrap();
+                comp.open_stream(&path)
+                    .unwrap()
+                    .read_to_end(&mut back)
+                    .unwrap();
                 assert_eq!(&back, content, "{path}");
             }
             Some(None) => assert!(!is_stream, "{path}"),
