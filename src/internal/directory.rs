@@ -69,6 +69,7 @@ impl<F> Directory<F> {
             name_index: FnvHashMap::default(),
             misordered: FnvHashSet::default(),
         };
+        directory.drop_root_siblings(validation)?;
         directory.misordered = directory.validate(validation)?;
         directory.dir_sector_ids = directory
             .allocator
@@ -209,6 +210,39 @@ impl<F> Directory<F> {
 
     fn dir_entry_mut(&mut self, stream_id: u32) -> &mut DirEntry {
         &mut self.dir_entries[stream_id as usize]
+    }
+
+    /// The root entry has no siblings (MS-CFB section 2.6.3): the root
+    /// storage's entries are those under its child.  Strict rejects sibling
+    /// links on the root entry; Permissive drops them in memory, as `walk`
+    /// never follows them, so that looking up a path can't find an entry
+    /// `walk` doesn't show.  The root entry is written without them with
+    /// the next change to it.
+    fn drop_root_siblings(
+        &mut self,
+        validation: Validation,
+    ) -> io::Result<()> {
+        let Some(root_entry) = self.dir_entries.first_mut() else {
+            return Ok(());
+        };
+        let siblings = (root_entry.left_sibling, root_entry.right_sibling);
+        if siblings == (consts::NO_STREAM, consts::NO_STREAM) {
+            return Ok(());
+        }
+        if validation.is_strict() {
+            let describe = |id: u32| match id {
+                consts::NO_STREAM => "none".to_string(),
+                id => id.to_string(),
+            };
+            malformed!(
+                "root entry has siblings (left {}, right {})",
+                describe(siblings.0),
+                describe(siblings.1)
+            );
+        }
+        root_entry.left_sibling = consts::NO_STREAM;
+        root_entry.right_sibling = consts::NO_STREAM;
+        Ok(())
     }
 
     /// Checks the directory tree, and returns the stream IDs of the storages
