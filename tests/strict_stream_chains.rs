@@ -87,13 +87,12 @@ fn a_stream_whose_chain_breaks() {
     let big = dir_entry(&bytes, 1);
     let second = u32_at(&bytes, fat_entry(&bytes, u32_at(&bytes, big + 116)));
     let entry = fat_entry(&bytes, second);
-    // The second sector's link is a value no chain may hold.
+    // Mark the second sector as a DIFAT sector, which no chain may hold.
     set_u32(&mut bytes, entry, 0xffff_fffc);
     check(
         bytes,
         "/big",
-        "Stream \"big\" has a broken sector chain (next_id (4294967292) \
-         is invalid)",
+        "Malformed FAT (sector {} points to {}, which is a DIFAT sector)",
     );
 }
 

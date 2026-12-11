@@ -263,6 +263,47 @@ impl<F> Allocator<F> {
                 malformed!("0x{:08X} is not a valid FAT entry", to_sector);
             }
         }
+        // A sector a chain runs into must be in use as a chain sector.
+        for from_sector in 0..self.fat.len() {
+            let to_sector = self.fat[from_sector];
+            if to_sector > consts::MAX_REGULAR_SECTOR {
+                continue;
+            }
+            match self.fat[to_sector as usize] {
+                consts::FREE_SECTOR => {
+                    if validation.is_strict() {
+                        malformed!(
+                            "sector {} points to {}, which is marked free",
+                            from_sector,
+                            to_sector
+                        );
+                    }
+                    // Keep the sector in the chain that runs into it, as
+                    // its last sector, so that it is not handed out again.
+                    self.fat[to_sector as usize] = consts::END_OF_CHAIN;
+                    self.record_repair(to_sector);
+                }
+                entry @ (consts::FAT_SECTOR | consts::DIFAT_SECTOR) => {
+                    if validation.is_strict() {
+                        malformed!(
+                            "sector {} points to {}, which is a {} sector",
+                            from_sector,
+                            to_sector,
+                            if entry == consts::FAT_SECTOR {
+                                "FAT"
+                            } else {
+                                "DIFAT"
+                            }
+                        );
+                    }
+                    // The sector belongs to the FAT: end the chain before
+                    // it, so that writing to the chain cannot change it.
+                    self.fat[from_sector] = consts::END_OF_CHAIN;
+                    self.record_repair(from_sector as u32);
+                }
+                _ => {}
+            }
+        }
 
         if let Some(sector_id) = self.range_lock_sector() {
             let entry = self.fat[sector_id as usize];
@@ -1007,6 +1048,50 @@ mod tests {
         let mut allocator = make_allocator(difat, fat, Validation::Permissive);
         assert_eq!(allocator.fat[1], 3);
         assert_eq!(allocator.fat[2], consts::END_OF_CHAIN);
+        allocator.validate(Validation::Strict).unwrap();
+    }
+
+    #[test]
+    #[should_panic(
+        expected = "Malformed FAT (sector 1 points to 2, which is marked free)"
+    )]
+    fn free_pointee_strict() {
+        let difat = vec![0];
+        let fat = vec![consts::FAT_SECTOR, 2, consts::FREE_SECTOR];
+        make_allocator(difat, fat, Validation::Strict);
+    }
+
+    #[test]
+    fn free_pointee_permissive() {
+        let difat = vec![0];
+        let fat = vec![consts::FAT_SECTOR, 2, consts::FREE_SECTOR];
+        // Sector 2 stays in the chain that runs into it, as its last
+        // sector, and is not handed out again.
+        let mut allocator = make_allocator(difat, fat, Validation::Permissive);
+        assert_eq!(allocator.fat[1], 2);
+        assert_eq!(allocator.fat[2], consts::END_OF_CHAIN);
+        assert!(allocator.free_sectors.is_empty());
+        allocator.validate(Validation::Strict).unwrap();
+    }
+
+    #[test]
+    #[should_panic(
+        expected = "Malformed FAT (sector 1 points to 0, which is a FAT \
+                    sector)"
+    )]
+    fn fat_sector_pointee_strict() {
+        let difat = vec![0];
+        let fat = vec![consts::FAT_SECTOR, 0];
+        make_allocator(difat, fat, Validation::Strict);
+    }
+
+    #[test]
+    fn fat_sector_pointee_permissive() {
+        let difat = vec![0];
+        let fat = vec![consts::FAT_SECTOR, 0];
+        // The chain ends before the FAT sector.
+        let mut allocator = make_allocator(difat, fat, Validation::Permissive);
+        assert_eq!(allocator.fat[1], consts::END_OF_CHAIN);
         allocator.validate(Validation::Strict).unwrap();
     }
 
