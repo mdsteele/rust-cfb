@@ -1,5 +1,5 @@
 use cfb::CompoundFile;
-use rand::prelude::{Rng, SeedableRng};
+use rand::{RngExt, SeedableRng};
 use rand_pcg::Pcg32;
 use std::io::{Cursor, Seek, SeekFrom, Write};
 use std::path::PathBuf;
@@ -16,7 +16,7 @@ fn large_file_issue_12() {
         // Generate a random path.
         let mut path = PathBuf::new();
         for _ in 0..6 {
-            path.push(format!("{:08x}", rng.gen::<u64>()));
+            path.push(format!("{:08x}", rng.random::<u64>()));
         }
         comp.create_storage_all(&path).unwrap();
         path.push("file");
@@ -24,7 +24,7 @@ fn large_file_issue_12() {
         // Create a stream with a random amount of data, chosen such that
         // sometimes the length is below the mini-stream cutoff of 4096, and
         // sometimes it's above.
-        let length: usize = rng.gen_range(4000..4200);
+        let length: usize = rng.random_range(4000..4200);
         let data = vec![0x11; length];
         comp.create_stream(&path).unwrap().write_all(&data).unwrap();
 
