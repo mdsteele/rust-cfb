@@ -79,6 +79,7 @@ impl<F: Seek> Sectors<F> {
             inner: &mut self.inner,
             sector_len: consts::HEADER_LEN,
             offset_within_sector: offset_within_header as usize,
+            file_sector_len: consts::HEADER_LEN,
         })
     }
 
@@ -110,6 +111,7 @@ impl<F: Seek> Sectors<F> {
             inner: &mut self.inner,
             sector_len,
             offset_within_sector: offset_within_sector as usize,
+            file_sector_len: sector_len,
         })
     }
 }
@@ -127,7 +129,11 @@ impl<F: Read + Seek> Sectors<F> {
         buf: &mut [u8],
     ) -> io::Result<usize> {
         self.seek_contiguous(sector_id, offset_within_sector, buf.len())?;
-        self.inner.read(buf)
+        let bytes_read = self.inner.read(buf)?;
+        if bytes_read == 0 && !buf.is_empty() {
+            return Err(truncated(&mut self.inner, self.version.sector_len()));
+        }
+        Ok(bytes_read)
     }
 }
 
@@ -181,6 +187,28 @@ impl<F: Write + Seek> Sectors<F> {
     }
 }
 
+/// The error for a read that reached the end of the file inside a sector:
+/// the file was cut off before the end of that sector.
+fn truncated<F: Seek>(inner: &mut F, sector_len: usize) -> io::Error {
+    let file_len = match inner.seek(SeekFrom::End(0)) {
+        Ok(file_len) => file_len,
+        Err(error) => return error,
+    };
+    let sector_len = sector_len as u64;
+    // The header is the first sector-sized block; sector 0 follows it.
+    let sector_id = (file_len / sector_len).saturating_sub(1);
+    io::Error::new(
+        io::ErrorKind::InvalidData,
+        format!(
+            "File is truncated: sector {} ends at byte {}, but the file is \
+             only {} bytes long",
+            sector_id,
+            (sector_id + 2) * sector_len,
+            file_len
+        ),
+    )
+}
+
 // ========================================================================= //
 
 /// A wrapper around a single sector or mini sector within a CFB file, allowing
@@ -189,6 +217,8 @@ pub struct Sector<'a, F: 'a> {
     inner: &'a mut F,
     sector_len: usize,
     offset_within_sector: usize,
+    /// The length of the file's sectors, which a mini sector is part of.
+    file_sector_len: usize,
 }
 
 impl<'a, F> Sector<'a, F> {
@@ -211,17 +241,21 @@ impl<'a, F> Sector<'a, F> {
             inner: self.inner,
             sector_len: len,
             offset_within_sector: self.offset_within_sector - start,
+            file_sector_len: self.file_sector_len,
         }
     }
 }
 
-impl<'a, F: Read> Read for Sector<'a, F> {
+impl<'a, F: Read + Seek> Read for Sector<'a, F> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         let max_len = cmp::min(buf.len(), self.remaining());
         if max_len == 0 {
             return Ok(0);
         }
         let bytes_read = self.inner.read(&mut buf[0..max_len])?;
+        if bytes_read == 0 {
+            return Err(truncated(self.inner, self.file_sector_len));
+        }
         self.offset_within_sector += bytes_read;
         debug_assert!(self.offset_within_sector <= self.len());
         Ok(bytes_read)
