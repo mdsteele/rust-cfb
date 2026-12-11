@@ -118,6 +118,11 @@ impl<F> Allocator<F> {
         (self.fat.len() as u64 > sector_id as u64 + 1).then_some(sector_id)
     }
 
+    /// The number of entries in the FAT.
+    pub fn fat_len(&self) -> usize {
+        self.fat.len()
+    }
+
     pub fn sector_len(&self) -> usize {
         self.sectors.sector_len()
     }

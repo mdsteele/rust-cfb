@@ -185,6 +185,12 @@ impl<F> Directory<F> {
         self.allocator.open_chain(start_sector_id, init)
     }
 
+    /// The number of entries in the FAT: no chain without a loop has more
+    /// sectors than that.
+    pub fn fat_len(&self) -> usize {
+        self.allocator.fat_len()
+    }
+
     /// The sector after `sector_id` in its chain, according to the FAT.
     pub fn next_sector(&self, sector_id: u32) -> io::Result<u32> {
         self.allocator.next(sector_id)
@@ -247,6 +253,16 @@ impl<F> Directory<F> {
         root_entry.left_sibling = consts::NO_STREAM;
         root_entry.right_sibling = consts::NO_STREAM;
         Ok(())
+    }
+
+    /// Sets the root entry's start sector and stream length, which are the
+    /// mini stream's, in memory only.  Permissive validation uses this to
+    /// drop mini sectors the mini stream's chain cannot hold; the new values
+    /// are written with the next change to the root entry.
+    pub fn repair_root_stream(&mut self, start_sector: u32, stream_len: u64) {
+        let root_entry = self.dir_entry_mut(consts::ROOT_STREAM_ID);
+        root_entry.start_sector = start_sector;
+        root_entry.stream_len = stream_len;
     }
 
     /// Checks the directory tree, and returns the stream IDs of the storages
