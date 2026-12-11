@@ -34,6 +34,7 @@
 //!     let mut stream = comp.open_stream("/baz").unwrap();
 //!     stream.seek(SeekFrom::End(0)).unwrap();
 //!     stream.write_all(&data).unwrap();
+//!     stream.flush().unwrap();
 //! }
 //!
 //! // Now create a new compound file, and create a new stream with the data.
@@ -41,6 +42,7 @@
 //! comp2.create_storage("/spam/").unwrap();
 //! let mut stream = comp2.create_stream("/spam/eggs").unwrap();
 //! stream.write_all(&data).unwrap();
+//! stream.flush().unwrap();
 //! ```
 
 #![warn(missing_docs)]

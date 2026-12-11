@@ -20,6 +20,21 @@ const READ_TO_END_CHUNK: usize = 16 * 1024 * 1024;
 //===========================================================================//
 
 /// A stream entry in a compound file, much like a filesystem file.
+///
+/// Writes smaller than 64 KiB are buffered, and only reach the underlying
+/// file on [`flush`](Write::flush), when the buffer fills up, or when the
+/// stream is dropped. Errors when the stream is dropped are ignored, so
+/// call `flush` after writing to find out whether the data was written:
+///
+/// ```
+/// use std::io::{Cursor, Write};
+///
+/// let mut comp = cfb::CompoundFile::create(Cursor::new(Vec::new()))?;
+/// let mut stream = comp.create_stream("/foo")?;
+/// stream.write_all(b"Hello, world!")?;
+/// stream.flush()?;
+/// # Ok::<(), std::io::Error>(())
+/// ```
 pub struct Stream<F> {
     minialloc: Weak<RwLock<MiniAllocator<F>>>,
     stream_id: u32,
