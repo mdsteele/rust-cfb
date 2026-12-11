@@ -519,6 +519,12 @@ fn write_data_to_stream<F: Read + Write + Seek>(
     debug_assert!(buf_offset_from_start <= old_stream_len);
     let new_stream_len =
         old_stream_len.max(buf_offset_from_start + buf.len() as u64);
+    check_mini_stream_change(
+        minialloc,
+        old_start_sector,
+        old_stream_len,
+        new_stream_len,
+    )?;
     let new_start_sector = if old_start_sector == consts::END_OF_CHAIN {
         // Case 1: The stream has no existing chain.  The stream is empty, and
         // we are writing at the start.
@@ -585,6 +591,25 @@ fn write_data_to_stream<F: Read + Write + Seek>(
     })
 }
 
+/// Returns an error if a change from `old_stream_len` to `new_stream_len`
+/// touches the mini stream while it cannot be changed, before any of the
+/// stream's data is moved or freed.
+fn check_mini_stream_change<F>(
+    minialloc: &MiniAllocator<F>,
+    old_start_sector: u32,
+    old_stream_len: u64,
+    new_stream_len: u64,
+) -> io::Result<()> {
+    let cutoff = consts::MINI_STREAM_CUTOFF as u64;
+    let was_mini =
+        old_start_sector != consts::END_OF_CHAIN && old_stream_len < cutoff;
+    let will_be_mini = new_stream_len > 0 && new_stream_len < cutoff;
+    if was_mini || will_be_mini {
+        minialloc.check_mini_stream_not_shared()?;
+    }
+    Ok(())
+}
+
 /// If `new_stream_len` is less than the stream's current length, then the
 /// stream will be truncated.  If it is greater than the stream's current size,
 /// then the stream will be padded with zero bytes.
@@ -599,6 +624,12 @@ fn resize_stream<F: Read + Write + Seek>(
         debug_assert_eq!(dir_entry.obj_type, ObjType::Stream);
         (dir_entry.start_sector, dir_entry.stream_len)
     };
+    check_mini_stream_change(
+        minialloc,
+        old_start_sector,
+        old_stream_len,
+        new_stream_len,
+    )?;
     let new_start_sector = if old_start_sector == consts::END_OF_CHAIN {
         // Case 1: The stream has no existing chain.  We will allocate a new
         // chain that is all zeroes.

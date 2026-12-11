@@ -41,6 +41,10 @@ pub struct MiniAllocator<F> {
     /// directory, MiniFAT or mini stream) uses as well.  These can be read,
     /// but not changed or removed.
     shared_streams: FnvHashSet<u32>,
+    /// Set when the mini stream or the MiniFAT shares a sector with the
+    /// directory, with each other, or with a stream, which Permissive
+    /// accepts: what it shares, for the error refusing to change them.
+    mini_stream_overlap: Option<String>,
     /// MiniFAT entries that Permissive validation changed in memory, and
     /// that still hold their old value in the file; written before the
     /// MiniFAT is first changed, as `Allocator` does for the FAT.
@@ -65,6 +69,7 @@ impl<F> MiniAllocator<F> {
             mini_stream_sectors: None,
             minifat_sectors: None,
             shared_streams: FnvHashSet::default(),
+            mini_stream_overlap: None,
             repaired: Vec::new(),
             stale_tail: (0, 0),
         };
@@ -220,23 +225,33 @@ impl<F> MiniAllocator<F> {
         &mut self,
         validation: Validation,
     ) -> io::Result<()> {
-        // Maps each sector in use to the stream using it.
+        // Maps each sector in use to the stream (or structure) using it.
         let mut claimed: FnvHashMap<u32, u32> = self
             .directory
             .dir_sector_ids()
             .iter()
-            .map(|&sector_id| (sector_id, consts::NO_STREAM))
+            .map(|&sector_id| (sector_id, DIRECTORY))
             .collect();
-        for start_sector in [
-            self.minifat_start_sector,
-            self.directory.root_dir_entry().start_sector,
+        for (owner, start_sector) in [
+            (MINIFAT, self.minifat_start_sector),
+            (MINI_STREAM, self.directory.root_dir_entry().start_sector),
         ] {
-            claim_chain(
-                &mut claimed,
-                consts::NO_STREAM,
-                start_sector,
-                |sector_id| self.directory.next_sector(sector_id),
-            );
+            let shared =
+                claim_chain(&mut claimed, owner, start_sector, |sector_id| {
+                    self.directory.next_sector(sector_id)
+                });
+            if let ChainWalk::Shared(sector_id, other) = shared {
+                let overlap = format!(
+                    "the {} uses sector {}, which the {} also uses",
+                    owner_name(owner),
+                    sector_id,
+                    owner_name(other)
+                );
+                if validation.is_strict() {
+                    invalid_data!("{}", capitalize(&overlap));
+                }
+                self.mini_stream_overlap.get_or_insert(overlap);
+            }
         }
         let mut claimed_mini = FnvHashMap::default();
         for stream_id in self.directory.reachable_stream_ids() {
@@ -310,8 +325,17 @@ impl<F> MiniAllocator<F> {
                     );
                 }
                 self.shared_streams.insert(stream_id);
-                if other_stream_id != consts::NO_STREAM {
+                if other_stream_id <= consts::MAX_REGULAR_STREAM_ID {
                     self.shared_streams.insert(other_stream_id);
+                } else if other_stream_id != DIRECTORY {
+                    // Changing the mini stream or MiniFAT would change
+                    // this stream as well.
+                    self.mini_stream_overlap.get_or_insert(format!(
+                        "the {} uses sector {}, which stream {:?} also uses",
+                        owner_name(other_stream_id),
+                        sector_id,
+                        dir_entry.name
+                    ));
                 }
             }
         }
@@ -336,6 +360,20 @@ impl<F> MiniAllocator<F> {
         Ok(())
     }
 
+    /// Returns an error if the mini stream or the MiniFAT shares sectors
+    /// with something else, so that changing them, and with them any
+    /// stream shorter than `MINI_STREAM_CUTOFF`, would corrupt it.
+    pub fn check_mini_stream_not_shared(&self) -> io::Result<()> {
+        if let Some(overlap) = &self.mini_stream_overlap {
+            invalid_data!(
+                "Cannot change streams shorter than {} bytes, because {}",
+                consts::MINI_STREAM_CUTOFF,
+                overlap
+            );
+        }
+        Ok(())
+    }
+
     /// Returns an error if the stream shares sectors with another one, so
     /// that changing or removing it would corrupt the other.
     pub fn check_not_shared(&self, stream_id: u32) -> io::Result<()> {
@@ -347,6 +385,30 @@ impl<F> MiniAllocator<F> {
             );
         }
         Ok(())
+    }
+}
+
+/// Owners of claimed sectors other than streams, in
+/// `validate_stream_chains`.  Stream IDs never go above
+/// `MAX_REGULAR_STREAM_ID`.
+const DIRECTORY: u32 = consts::NO_STREAM;
+const MINIFAT: u32 = consts::NO_STREAM - 1;
+const MINI_STREAM: u32 = consts::NO_STREAM - 2;
+
+fn owner_name(owner: u32) -> &'static str {
+    match owner {
+        DIRECTORY => "directory",
+        MINIFAT => "MiniFAT",
+        MINI_STREAM => "mini stream",
+        _ => "stream",
+    }
+}
+
+fn capitalize(text: &str) -> String {
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => String::new(),
     }
 }
 
@@ -525,6 +587,7 @@ impl<F: Write + Seek> MiniAllocator<F> {
         last_mini_sector: u32,
         count: usize,
     ) -> io::Result<Vec<u32>> {
+        self.check_mini_stream_not_shared()?;
         debug_assert!(
             last_mini_sector == consts::END_OF_CHAIN
                 || self.minifat[last_mini_sector as usize]
@@ -687,6 +750,7 @@ impl<F: Write + Seek> MiniAllocator<F> {
         &mut self,
         start_mini_sector: u32,
     ) -> io::Result<()> {
+        self.check_mini_stream_not_shared()?;
         let mut mini_sector = start_mini_sector;
         while mini_sector != consts::END_OF_CHAIN {
             let next = self.minifat[mini_sector as usize];
@@ -702,6 +766,7 @@ impl<F: Write + Seek> MiniAllocator<F> {
         &mut self,
         mini_sector: u32,
     ) -> io::Result<()> {
+        self.check_mini_stream_not_shared()?;
         let next = self.minifat[mini_sector as usize];
         self.set_minifat(mini_sector, consts::END_OF_CHAIN)?;
         self.free_mini_chain(next)?;
