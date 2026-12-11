@@ -1,0 +1,25 @@
+version: 2
+updates:
+  # The library and the fuzz crate, which has its own lock file.
+  - package-ecosystem: cargo
+    directories:
+      - "/"
+      - "/fuzz"
+    schedule:
+      interval: monthly
+    # Minor and patch updates come as one pull request; major updates,
+    # which may need code changes, each come on their own.
+    groups:
+      cargo:
+        update-types:
+          - minor
+          - patch
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: monthly
+    groups:
+      github-actions:
+        update-types:
+          - minor
+          - patch
