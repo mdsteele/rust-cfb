@@ -73,9 +73,7 @@ impl<F> Allocator<F> {
     /// past the FAT sectors in the file has nowhere to be written; the FAT
     /// is only padded to cover it.
     fn record_repair(&mut self, index: u32) {
-        let fat_entries_per_sector =
-            self.sectors.sector_len() / size_of::<u32>();
-        if (index as usize) < self.difat.len() * fat_entries_per_sector {
+        if (index as usize) < self.fat_entries_in_file() {
             self.repaired.push(index);
         }
     }
@@ -84,6 +82,24 @@ impl<F> Allocator<F> {
     /// the end of the file and not free; see `stale_tail_end`.
     pub fn set_stale_tail_end(&mut self, end: u32) {
         self.stale_tail_end = end;
+    }
+
+    /// The number of FAT entries the FAT sectors in the file hold.
+    fn fat_entries_in_file(&self) -> usize {
+        self.difat.len() * (self.sectors.sector_len() / size_of::<u32>())
+    }
+
+    /// Fails if FAT entry `index` is past the FAT sectors in the file.
+    fn check_fat_entry_in_file(&self, index: usize) -> io::Result<()> {
+        if index >= self.fat_entries_in_file() {
+            invalid_data!(
+                "Cannot change FAT entry {}: the FAT sectors in the file \
+                 hold only {} entries",
+                index,
+                self.fat_entries_in_file()
+            );
+        }
+        Ok(())
     }
 
     pub fn inner(&self) -> &F {
@@ -237,7 +253,11 @@ impl<F> Allocator<F> {
         }
 
         self.free_sectors.clear();
-        for (idx, &entry) in self.fat.iter().enumerate() {
+        // A file can have more sectors than its FAT sectors describe; the
+        // FAT is padded with free entries for them, but those entries have
+        // nowhere to be written, so the sectors are not handed out.
+        let covered = self.fat_entries_in_file();
+        for (idx, &entry) in self.fat.iter().enumerate().take(covered) {
             if entry == consts::FREE_SECTOR {
                 self.free_sectors.push(idx as u32);
             }
@@ -423,9 +443,15 @@ impl<F: Write + Seek> Allocator<F> {
             self.fat[sector_id as usize] = consts::END_OF_CHAIN;
             return Ok(sector_id);
         }
-        let fat_entries_per_sector =
-            self.sectors.sector_len() / size_of::<u32>();
-        if self.fat.len() % fat_entries_per_sector == 0 {
+        if self.fat.len() > self.fat_entries_in_file() {
+            invalid_data!(
+                "Cannot add a sector: the file has {} sectors, but its FAT \
+                 sectors hold only {} entries",
+                self.fat.len(),
+                self.fat_entries_in_file()
+            );
+        }
+        if self.fat.len() == self.fat_entries_in_file() {
             self.append_fat_sector()?;
         }
         let new_sector = self.fat.len() as u32;
@@ -437,6 +463,9 @@ impl<F: Write + Seek> Allocator<F> {
     /// that change to the underlying file, one write per FAT sector
     /// touched.  The entries must already exist.
     fn set_fat_run(&mut self, index: u32, values: &[u32]) -> io::Result<()> {
+        if let Some(count) = values.len().checked_sub(1) {
+            self.check_fat_entry_in_file(index as usize + count)?;
+        }
         self.write_repaired_fat_entries()?;
         let fat_entries_per_sector =
             self.sectors.sector_len() / size_of::<u32>();
@@ -562,8 +591,9 @@ impl<F: Write + Seek> Allocator<F> {
     /// underlying file.  The `index` must be <= `self.fat.len()`.
     fn set_fat(&mut self, index: u32, value: u32) -> io::Result<()> {
         self.chain_cache = None;
-        self.write_repaired_fat_entries()?;
         debug_assert!(index as usize <= self.fat.len());
+        self.check_fat_entry_in_file(index as usize)?;
+        self.write_repaired_fat_entries()?;
         self.write_fat_entry(index, value)?;
         let index = index as usize;
         if index == self.fat.len() {
