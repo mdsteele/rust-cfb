@@ -383,6 +383,12 @@ impl<F: Write + Seek> Allocator<F> {
             last_sector_id == consts::END_OF_CHAIN
                 || self.fat[last_sector_id as usize] == consts::END_OF_CHAIN
         );
+        // Refuse the whole change up front, before any sector is taken.
+        let appended = count.saturating_sub(self.free_sectors.len());
+        self.check_size_limit(appended)?;
+        let predicted_len = (cfg!(debug_assertions)
+            && self.version() == Version::V3)
+            .then(|| self.sectors_after_appending(appended));
         let mut sector_ids = Vec::with_capacity(count);
         for index in 0..count {
             let sector_id = self.take_sector_id()?;
@@ -421,6 +427,9 @@ impl<F: Write + Seek> Allocator<F> {
         if last_sector_id != consts::END_OF_CHAIN && count > 0 {
             self.set_fat(last_sector_id, sector_ids[0])?;
         }
+        if let Some(predicted_len) = predicted_len {
+            debug_assert_eq!(self.fat.len() as u64, predicted_len);
+        }
         Ok(sector_ids)
     }
 
@@ -443,6 +452,7 @@ impl<F: Write + Seek> Allocator<F> {
             self.fat[sector_id as usize] = consts::END_OF_CHAIN;
             return Ok(sector_id);
         }
+        self.check_size_limit(1)?;
         if self.fat.len() > self.fat_entries_in_file() {
             invalid_data!(
                 "Cannot add a sector: the file has {} sectors, but its FAT \
@@ -457,6 +467,65 @@ impl<F: Write + Seek> Allocator<F> {
         let new_sector = self.fat.len() as u32;
         self.fat.push(consts::END_OF_CHAIN);
         Ok(new_sector)
+    }
+
+    /// Fails if adding `count` sectors at the end of the file, with the FAT
+    /// and DIFAT sectors that takes, would make a version 3 file longer than
+    /// `consts::MAX_V3_FILE_LEN`.
+    fn check_size_limit(&self, count: usize) -> io::Result<()> {
+        if self.version() != Version::V3 || count == 0 {
+            return Ok(());
+        }
+        let sector_len = self.sector_len() as u64;
+        let file_len = (self.sectors_after_appending(count) + 1) * sector_len;
+        if file_len > consts::MAX_V3_FILE_LEN {
+            return Err(io::Error::other(format!(
+                "The compound file is too large: a version 3 file can be \
+                     at most {} bytes long, and this change would make it {} \
+                     bytes long",
+                consts::MAX_V3_FILE_LEN,
+                file_len
+            )));
+        }
+        Ok(())
+    }
+
+    /// The number of sectors the file has after `count` sectors are added at
+    /// its end, counting the FAT and DIFAT sectors added along the way the
+    /// way `take_sector_id` and `append_fat_sector` add them.
+    fn sectors_after_appending(&self, count: usize) -> u64 {
+        let fat_entries_per_sector =
+            (self.sector_len() / size_of::<u32>()) as u64;
+        let difat_entries_per_sector = fat_entries_per_sector - 1;
+        let mut len = self.fat.len() as u64;
+        let mut fat_sectors = self.difat.len() as u64;
+        // A FAT sector is added once those in the file are full.
+        let mut difat_sectors = self.difat_sector_ids.len() as u64;
+        let mut remaining = count as u64;
+        while remaining > 0 {
+            if len >= fat_sectors * fat_entries_per_sector {
+                // A new FAT sector, and a new DIFAT sector to list it in
+                // once the header and the DIFAT sectors are full.
+                len += 1;
+                let difat_index = fat_sectors;
+                fat_sectors += 1;
+                let header_entries =
+                    consts::NUM_DIFAT_ENTRIES_IN_HEADER as u64;
+                if difat_index >= header_entries
+                    && (difat_index - header_entries)
+                        / difat_entries_per_sector
+                        >= difat_sectors
+                {
+                    difat_sectors += 1;
+                    len += 1;
+                }
+            }
+            let room = fat_sectors * fat_entries_per_sector - len;
+            let taken = room.min(remaining);
+            len += taken;
+            remaining -= taken;
+        }
+        len
     }
 
     /// Sets `self.fat[index..index + values.len()] = values`, and also writes

@@ -462,6 +462,18 @@ impl<F: Read + Seek> CompoundFile<F> {
                 header.version.sector_len()
             );
         }
+        // MS-CFB section 2.9: a 512-byte sector file MUST be no greater
+        // than 2 GB.  Windows opens longer ones, so Permissive does too.
+        if validation.is_strict()
+            && header.version == Version::V3
+            && inner_len > 1 << 31
+        {
+            invalid_data!(
+                "Version 3 file is {} bytes long, but a version 3 file can be \
+                 at most 2 GB (2147483648 bytes)",
+                inner_len
+            );
+        }
         let mut sectors = Sectors::new(header.version, inner_len, inner);
         let num_sectors = sectors.num_sectors();
 
