@@ -1,55 +1,42 @@
 use std::cmp::Ordering;
-use std::collections::HashMap;
 use std::io;
 use std::path::{Component, Path, PathBuf};
-use std::sync::OnceLock;
 
 // ========================================================================= //
-
-pub struct CaseMapper(HashMap<char, char>);
-
-impl CaseMapper {
-    fn new() -> CaseMapper {
-        // extracted exceptional uppercase characters from icu_casemap library
-        CaseMapper(include!("uppercase.txt").iter().copied().collect())
-    }
-    fn simple_uppercase(&self, c: char) -> char {
-        self.0.get(&c).copied().or(c.to_uppercase().next()).unwrap_or_default()
-    }
-}
 
 const MAX_NAME_LEN: usize = 31;
 
-// ========================================================================= //
+/// The characters the Windows compound file implementation (ole32)
+/// uppercases when it compares names, and what it uppercases them to, sorted.
+/// All are in the Basic Multilingual Plane, so each is one UTF-16 code unit.  Generated from what ole32 does by `uppercase_generation`
+/// below; every other code unit, including each half of a surrogate pair,
+/// is its own uppercase.
+static UPPERCASE: &[(char, char)] = &include!("uppercase.txt");
 
-/// Converts a char to uppercase as defined in MS-CFB,
-/// using simple capitalization and the ability to add exceptions.
-/// Used when two directory entry names need to be compared.
-fn cfb_uppercase_char(c: char) -> char {
-    static CASE_MAPPER: OnceLock<CaseMapper> = OnceLock::new();
-    let case_mapper = CASE_MAPPER.get_or_init(CaseMapper::new);
-
-    // TODO: Edge cases can be added that appear
-    // in the table from Appendix A, <3> Section 2.6.4
-
-    // Base case, just do a simple uppercase
-    // equivalent to icu_casemap::CaseMapper::new().simple_uppercase(c)
-    case_mapper.simple_uppercase(c)
+/// Converts a UTF-16 code unit to uppercase the way ole32 does when it
+/// compares names.
+fn uppercase_unit(unit: u16) -> u16 {
+    if unit < 0x80 {
+        return (unit as u8).to_ascii_uppercase() as u16;
+    }
+    // Every character in the table is a single UTF-16 code unit.
+    match UPPERCASE
+        .binary_search_by_key(&(unit as u32), |&(lower, _)| lower as u32)
+    {
+        Ok(index) => UPPERCASE[index].1 as u16,
+        Err(_) => unit,
+    }
 }
 
 /// The key under which a name is indexed: two names get the same key
-/// exactly when `compare_names` calls them equal (same UTF-16 length, same
-/// characters once uppercased the CFB way).
-pub fn name_key(name: &str) -> (usize, String) {
-    (
-        name.encode_utf16().count(),
-        name.chars().map(cfb_uppercase_char).collect(),
-    )
+/// exactly when `compare_names` calls them equal.
+pub fn name_key(name: &str) -> Vec<u16> {
+    name.encode_utf16().map(uppercase_unit).collect()
 }
 
-/// Compares two directory entry names according to CFB ordering, which is
-/// case-insensitive, and which always puts shorter names before longer names,
-/// as encoded in UTF-16 (i.e. [shortlex
+/// Compares two directory entry names the way ole32 does: shorter names
+/// (in UTF-16 code units) first, then code unit by code unit, each converted
+/// to uppercase by `uppercase_unit` (i.e. [shortlex
 /// order](https://en.wikipedia.org/wiki/Shortlex_order), rather than
 /// dictionary order).
 pub fn compare_names(name1: &str, name2: &str) -> Ordering {
@@ -74,13 +61,9 @@ pub fn compare_names(name1: &str, name2: &str) -> Ordering {
         }
     } else {
         match name1.encode_utf16().count().cmp(&name2.encode_utf16().count()) {
-            // This is actually not 100% correct -- the MS-CFB spec specifies a
-            // particular way of doing the uppercasing on individual UTF-16 code
-            // units, along with a list of weird exceptions and corner cases.  But
-            // hopefully this is good enough for 99+% of the time.
             Ordering::Equal => {
-                let n1 = name1.chars().map(cfb_uppercase_char);
-                let n2 = name2.chars().map(cfb_uppercase_char);
+                let n1 = name1.encode_utf16().map(uppercase_unit);
+                let n2 = name2.encode_utf16().map(uppercase_unit);
                 n1.cmp(n2)
             }
             other => other,
@@ -148,8 +131,8 @@ pub fn path_from_name_chain(names: &[&str]) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::{
-        cfb_uppercase_char, compare_names, name_chain_from_path,
-        path_from_name_chain, validate_name,
+        compare_names, name_chain_from_path, path_from_name_chain,
+        validate_name, UPPERCASE,
     };
     use std::cmp::Ordering;
     use std::path::{Path, PathBuf};
@@ -174,14 +157,6 @@ mod tests {
             ),
             Ordering::Less
         );
-
-        let uppercase = "ßQÑ52Ç4ÅÁÔÂFÛCWCÙÂNË5Q=="
-            .chars()
-            .map(cfb_uppercase_char)
-            .collect::<String>();
-
-        assert_eq!("ßQÑ52Ç4ÅÁÔÂFÛCWCÙÂNË5Q==", uppercase);
-
         assert_eq!(
             compare_names(
                 "ÜL43ÁMÆÛÏEKZÅYWÚÓVDÙÄÀ==",
@@ -189,6 +164,36 @@ mod tests {
             ),
             Ordering::Less
         );
+    }
+
+    /// Cases where ole32 differs from Unicode's own uppercase mapping.
+    #[test]
+    fn name_ordering_follows_ole32() {
+        assert_eq!(compare_names("é", "É"), Ordering::Equal);
+        assert_eq!(compare_names("ÿ", "Ÿ"), Ordering::Equal);
+        assert_eq!(compare_names("σ", "Σ"), Ordering::Equal);
+        assert_eq!(compare_names("ς", "Σ"), Ordering::Equal);
+        // Uppercased by Unicode, but not by ole32.
+        assert_ne!(compare_names("µ", "Μ"), Ordering::Equal);
+        assert_ne!(compare_names("ı", "I"), Ordering::Equal);
+        assert_ne!(compare_names("ß", "ẞ"), Ordering::Equal);
+        assert_ne!(compare_names("ꭰ", "Ꭰ"), Ordering::Equal);
+        assert_ne!(compare_names("ꙁ", "Ꙁ"), Ordering::Equal);
+        // ole32 compares UTF-16 code units, and leaves surrogates alone.
+        assert_ne!(compare_names("𐐨", "𐐀"), Ordering::Equal);
+        assert_eq!(
+            compare_names("\u{10000}", "\u{e000}\u{e000}"),
+            Ordering::Less
+        );
+        assert_eq!(
+            compare_names("\u{1f600}", "\u{d7ff}\u{d7ff}"),
+            Ordering::Greater
+        );
+    }
+
+    #[test]
+    fn uppercase_table_is_sorted() {
+        assert!(UPPERCASE.windows(2).all(|pair| pair[0].0 < pair[1].0));
     }
 
     #[test]
@@ -251,46 +256,122 @@ mod tests {
         assert_eq!(path_from_name_chain(&names), PathBuf::from("/foo/baz"));
     }
 
-    #[ignore = "add icu_casemap to dependencies to regenerate exceptional uppercase chars"]
+    /// The directory holding the output of `tools/ole32-names/probe.cs`.
+    fn probe_dir() -> PathBuf {
+        PathBuf::from(std::env::var("CFB_OLE32_NAMES").expect(
+            "set CFB_OLE32_NAMES to the output directory of \
+             tools/ole32-names/probe.cs",
+        ))
+    }
+
+    /// The pairs in `equal.txt`: each character ole32 refused, and the
+    /// character it found in its place.
+    fn probe_equal_pairs(dir: &Path) -> Vec<(u16, u16)> {
+        std::fs::read_to_string(dir.join("equal.txt"))
+            .unwrap()
+            .lines()
+            .map(|line| {
+                let mut units = line
+                    .split_whitespace()
+                    .map(|hex| u16::from_str_radix(hex, 16).unwrap());
+                (units.next().unwrap(), units.next().unwrap())
+            })
+            .collect()
+    }
+
+    /// Regenerates `uppercase.txt` from the output of
+    /// `tools/ole32-names/probe.cs`.  Each group of characters ole32 calls
+    /// equal is uppercased to one of its members, chosen so that the order
+    /// of the groups matches the order of ole32's sibling tree; where more
+    /// than one member would do, an uppercase letter is preferred.
+    #[ignore = "needs the output of tools/ole32-names/probe.cs"]
     #[test]
     fn uppercase_generation() {
-        use std::fmt;
+        use std::collections::BTreeMap;
 
-        struct AsArray(Vec<(char, char)>);
-
-        impl fmt::Display for AsArray {
-            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str("[")?;
-                let s = self
-                    .0
-                    .iter()
-                    .map(|(input, output)| format!("('{input}', '{output}')"))
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                f.write_str(&s)?;
-                f.write_str("]")
-            }
+        let dir = probe_dir();
+        let mut groups: BTreeMap<u16, Vec<u16>> = BTreeMap::new();
+        for (refused, kept) in probe_equal_pairs(&dir) {
+            groups.entry(kept).or_insert_with(|| vec![kept]).push(refused);
         }
-
-        let case_mapper = super::CaseMapper::new();
-        // uncomment line to regenerate exceptions
-        // let case_mapper = icu_casemap::CaseMapper::new();
-        let mut nonequal = Vec::new();
-        for i in 0..u32::MAX {
-            let Some(c) = char::from_u32(i) else {
-                continue;
+        let file = std::fs::File::open(dir.join("names.cfb")).unwrap();
+        let comp = crate::CompoundFile::open(file).unwrap();
+        let mut previous: Option<u16> = None;
+        let mut table = Vec::new();
+        for entry in comp.read_storage("/bmp").unwrap() {
+            let units: Vec<u16> = entry.name().encode_utf16().collect();
+            assert_eq!(units.len(), 1);
+            let members = groups.remove(&units[0]).unwrap_or(vec![units[0]]);
+            let fits: Vec<u16> = members
+                .iter()
+                .copied()
+                .filter(|&unit| previous.map_or(true, |p| unit > p))
+                .collect();
+            let is_upper = |unit: u16| {
+                char::from_u32(unit as u32).is_some_and(char::is_uppercase)
             };
-            let u1 = case_mapper.simple_uppercase(c);
-            let mut uppers = c.to_uppercase();
-            let u2 = uppers.next().unwrap();
-            if u1 != u2 || uppers.next().is_some() {
-                nonequal.push((c, u1));
+            let upper = fits
+                .iter()
+                .copied()
+                .find(|&unit| is_upper(unit))
+                .or(fits.first().copied())
+                .unwrap_or_else(|| {
+                    panic!("no member of {:04X?} fits ole32's order", members)
+                });
+            for unit in members {
+                if unit != upper {
+                    table.push((unit, upper));
+                }
             }
+            previous = Some(upper);
         }
-        let array = AsArray(nonequal);
-        std::fs::write("src/internal/uppercase.txt", array.to_string())
-            .unwrap();
+        assert!(groups.is_empty(), "groups missing from names.cfb");
+        table.sort();
+        let windows =
+            std::fs::read_to_string(dir.join("windows.txt")).unwrap();
+        let mut out = format!(
+            "// Generated by `uppercase_generation` in path.rs from the \
+             output of\n// tools/ole32-names/probe.cs, run on:\n// {}\n// \
+             Do not edit.\n[\n",
+            windows.trim()
+        );
+        let char = |unit: u16| char::from_u32(unit as u32).unwrap();
+        for row in table.chunks(6) {
+            let row: Vec<String> = row
+                .iter()
+                .map(|&(lower, upper)| {
+                    format!("({:?}, {:?})", char(lower), char(upper))
+                })
+                .collect();
+            out += &format!("    {},\n", row.join(", "));
+        }
+        out += "]\n";
+        std::fs::write("src/internal/uppercase.txt", out).unwrap();
+    }
+
+    /// Checks the table against the output of `tools/ole32-names/probe.cs`:
+    /// the file ole32 wrote passes Strict validation, which checks the order
+    /// of its sibling trees, and ole32's equal names compare equal.
+    #[ignore = "needs the output of tools/ole32-names/probe.cs"]
+    #[test]
+    fn uppercase_matches_ole32() {
+        let dir = probe_dir();
+        let file = std::fs::File::open(dir.join("names.cfb")).unwrap();
+        let comp = crate::CompoundFile::open_strict(file).unwrap();
+        let mixed: Vec<String> = comp
+            .read_storage("/mixed")
+            .unwrap()
+            .map(|entry| entry.name().to_string())
+            .collect();
+        assert_eq!(mixed.len(), 7);
+        for (refused, kept) in probe_equal_pairs(&dir) {
+            let refused = String::from_utf16(&[refused]).unwrap();
+            let kept = String::from_utf16(&[kept]).unwrap();
+            assert_eq!(
+                compare_names(&refused, &kept),
+                Ordering::Equal,
+                "{refused:?} vs {kept:?}"
+            );
+        }
     }
 }
-
-// ========================================================================= //

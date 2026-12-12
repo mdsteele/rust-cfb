@@ -46,7 +46,7 @@ pub struct Directory<F> {
     /// written by other implementations often have unbalanced sibling trees,
     /// which would make a lookup by walking the tree cost `O(siblings)`; the
     /// index makes it `O(1)` whatever shape the tree is in.
-    name_index: FnvHashMap<(u32, (usize, String)), u32>,
+    name_index: FnvHashMap<(u32, Vec<u16>), u32>,
     /// Stream IDs of the storages whose sibling tree isn't in name order,
     /// which Permissive accepts. Lookups go through `name_index` and don't
     /// mind; inserting or removing walks the tree as a search tree, so
