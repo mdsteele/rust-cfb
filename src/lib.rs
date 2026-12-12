@@ -594,6 +594,9 @@ impl<F: Read + Seek> CompoundFile<F> {
                 .read_exact(&mut sector_buf)?;
             fat.extend(le_u32s(&sector_buf));
         }
+        if validation.is_strict() {
+            check_file_length(&fat, header.version, inner_len)?;
+        }
         // If the number of sectors in the file is not a multiple of the number
         // of FAT entries per sector, then the last FAT sector must be padded
         // with FREE_SECTOR entries (see MS-CFB section 2.3).  However, some
@@ -1346,6 +1349,51 @@ impl<T: Write> WriteLeNumber for T {}
 fn le_u32s(buf: &[u8]) -> impl Iterator<Item = u32> + '_ {
     buf.chunks_exact(size_of::<u32>())
         .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+}
+
+/// Checks that the file's length matches its FAT (MS-CFB section 2.3): every
+/// sector the FAT uses is wholly in the file, every sector in the file has a
+/// FAT entry, and the file ends at a sector boundary.
+fn check_file_length(
+    fat: &[u32],
+    version: Version,
+    file_len: u64,
+) -> io::Result<()> {
+    let sector_len = version.sector_len() as u64;
+    // Zeros past the end of the file are a known wrong padding of the last
+    // FAT sector (see https://github.com/mdsteele/rust-cfb/issues/8), not a
+    // sign of missing sectors; validating the FAT reports them.
+    let last_used = fat
+        .iter()
+        .rposition(|&entry| entry != consts::FREE_SECTOR && entry != 0);
+    if let Some(last_used) = last_used {
+        let end = (last_used as u64 + 2) * sector_len;
+        if end > file_len {
+            invalid_data!(
+                "File is shorter than its FAT: sector {} is in use and ends \
+                 at byte {}, but the file is only {} bytes long",
+                last_used,
+                end,
+                file_len
+            );
+        }
+    }
+    let whole_sectors = file_len / sector_len - 1;
+    if whole_sectors > fat.len() as u64 {
+        invalid_data!(
+            "File has {} sectors, but its FAT sectors hold only {} entries",
+            whole_sectors,
+            fat.len()
+        );
+    }
+    let trailing = file_len % sector_len;
+    if trailing != 0 {
+        invalid_data!(
+            "File ends with {} bytes after its last whole sector",
+            trailing
+        );
+    }
+    Ok(())
 }
 
 /// The error for a DIFAT or FAT sector that starts past the end of the

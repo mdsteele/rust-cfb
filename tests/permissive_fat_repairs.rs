@@ -362,7 +362,14 @@ fn fat_entries_past_the_end_of_the_file() {
             let offset = fat_offset(&bytes, index);
             write_u32(&mut bytes, offset, stale);
         }
-        assert_strict_fails(&bytes, "FAT has");
+        // Zeros are the known wrong padding of issue #8; other values claim
+        // sectors the file does not have.
+        let message = if stale == 0 {
+            "FAT has"
+        } else {
+            "File is shorter than its FAT"
+        };
+        assert_strict_fails(&bytes, message);
 
         let bytes = change(bytes, |comp| comp.remove_stream("B").unwrap());
 

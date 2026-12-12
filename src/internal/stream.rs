@@ -462,18 +462,39 @@ fn read_data_from_stream<F: Read + Seek>(
         }
     };
     if num_bytes > 0 {
+        let end = buf_offset_from_start + num_bytes as u64;
         if stream_len < consts::MINI_STREAM_CUTOFF as u64 {
             let mut chain = minialloc.open_mini_chain(start_sector)?;
+            check_chain_holds(stream_len, chain.len(), end)?;
             chain.seek(SeekFrom::Start(buf_offset_from_start))?;
             chain.read_exact(&mut buf[..num_bytes])?;
         } else {
             let mut chain =
                 minialloc.open_chain(start_sector, SectorInit::Zero)?;
+            check_chain_holds(stream_len, chain.len(), end)?;
             chain.seek(SeekFrom::Start(buf_offset_from_start))?;
             chain.read_exact(&mut buf[..num_bytes])?;
         }
     }
     Ok(num_bytes)
+}
+
+/// Fails if a stream's sector chain ends before byte `end` of the stream,
+/// which Permissive validation leaves when it cuts a broken chain short.
+fn check_chain_holds(
+    stream_len: u64,
+    chain_len: u64,
+    end: u64,
+) -> io::Result<()> {
+    if chain_len < end {
+        invalid_data!(
+            "Stream is {} bytes long, but its sector chain holds only {} \
+             bytes",
+            stream_len,
+            chain_len
+        );
+    }
+    Ok(())
 }
 
 fn write_data_to_stream<F: Read + Write + Seek>(
