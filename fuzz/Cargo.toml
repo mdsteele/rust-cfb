@@ -29,3 +29,21 @@ name = "fuzz_write"
 path = "fuzz_targets/fuzz_write.rs"
 test = false
 doc = false
+
+[[bin]]
+name = "fuzz_modify"
+path = "fuzz_targets/fuzz_modify.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "make_modify_seeds"
+path = "make_modify_seeds.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "fuzz_copy"
+path = "fuzz_targets/fuzz_copy.rs"
+test = false
+doc = false
