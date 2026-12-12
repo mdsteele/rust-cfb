@@ -17,8 +17,8 @@ web-time = "1"
 
 [dev-dependencies]
 clap = { version = "4.4", features = ["derive"] }
-rand = "0.8"
-rand_pcg = "0.3"
+rand = "0.10"
+rand_pcg = "0.10"
 time = "0.3"
 criterion = { version = "0.8", features = ["html_reports"] }
 tempfile = "3"
