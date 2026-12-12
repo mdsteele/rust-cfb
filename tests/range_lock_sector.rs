@@ -214,7 +214,7 @@ fn strict_rejects_a_chain_through_the_range_lock_sector() {
     assert_eq!(
         strict_error(file),
         format!(
-            "Malformed FAT (range lock sector {} is marked 0x{:08X}, not \
+            "malformed FAT (range lock sector {} is marked 0x{:08X}, not \
              END_OF_CHAIN)",
             RANGE_LOCK_SECTOR, next
         )
@@ -232,7 +232,7 @@ fn strict_rejects_a_chain_ending_in_the_range_lock_sector() {
     assert_eq!(
         strict_error(file),
         format!(
-            "Stream \"Big\" uses the range lock sector {}",
+            "stream \"Big\" uses the range lock sector {}",
             RANGE_LOCK_SECTOR
         )
     );

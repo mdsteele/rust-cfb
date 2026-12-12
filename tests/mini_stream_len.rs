@@ -68,7 +68,7 @@ fn a_mini_stream_without_sectors() {
     set_mini_stream_len(&mut bytes, 64_000);
     assert_eq!(
         strict_error(bytes.clone()),
-        "Malformed MiniFAT (root entry gives a mini stream of 64000 bytes, \
+        "malformed MiniFAT (root entry gives a mini stream of 64000 bytes, \
          but its sector chain holds only 0 bytes)"
     );
     let len = bytes.len();
@@ -84,7 +84,7 @@ fn a_mini_stream_longer_than_its_sectors() {
     set_mini_stream_len(&mut bytes, 64 * 20);
     assert_eq!(
         strict_error(bytes.clone()),
-        "Malformed MiniFAT (root entry gives a mini stream of 1280 bytes, \
+        "malformed MiniFAT (root entry gives a mini stream of 1280 bytes, \
          but its sector chain holds only 512 bytes)"
     );
     let len = bytes.len();
@@ -101,7 +101,7 @@ fn a_mini_stream_whose_chain_is_broken() {
     set_mini_stream_len(&mut bytes, 0xffff_ffc0);
     assert_eq!(
         strict_error(bytes.clone()),
-        "Malformed MiniFAT (root entry gives a mini stream of 4294967232 \
+        "malformed MiniFAT (root entry gives a mini stream of 4294967232 \
          bytes, but its sector chain holds only 0 bytes)"
     );
     let len = bytes.len();
@@ -138,7 +138,7 @@ fn a_mini_stream_whose_chain_loops() {
     let error = strict_error(bytes.clone());
     assert!(
         error.starts_with(
-            "Malformed MiniFAT (root entry gives a mini stream of \
+            "malformed MiniFAT (root entry gives a mini stream of \
              1125899906842624 bytes, but its sector chain holds only"
         ),
         "{}",

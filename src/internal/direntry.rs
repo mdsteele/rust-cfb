@@ -7,9 +7,9 @@ use uuid::Uuid;
 //===========================================================================//
 
 macro_rules! malformed {
-    ($e:expr) => { invalid_data!("Malformed directory entry ({})", $e) };
+    ($e:expr) => { invalid_data!("malformed directory entry ({})", $e) };
     ($fmt:expr, $($arg:tt)+) => {
-        invalid_data!("Malformed directory entry ({})",
+        invalid_data!("malformed directory entry ({})",
                       format!($fmt, $($arg)+))
     };
 }
@@ -502,7 +502,7 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "Malformed directory entry \
+    #[should_panic(expected = "malformed directory entry \
                                (invalid object type: 3)")]
     fn invalid_object_type() {
         let input: [u8; consts::DIR_ENTRY_LEN] = [
@@ -532,7 +532,7 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "Malformed directory entry (invalid color: 2)")]
+    #[should_panic(expected = "malformed directory entry (invalid color: 2)")]
     fn invalid_color() {
         let input: [u8; consts::DIR_ENTRY_LEN] = [
             // Name:
@@ -581,7 +581,7 @@ mod tests {
 
     #[test]
     #[should_panic(
-        expected = "Malformed directory entry (non-zero stream creation time: \
+        expected = "malformed directory entry (non-zero stream creation time: \
                     37)"
     )]
     fn non_zero_creation_time_on_stream_strict() {
@@ -624,7 +624,7 @@ mod tests {
 
     #[test]
     #[should_panic(
-        expected = "Malformed directory entry (invalid left sibling: \
+        expected = "malformed directory entry (invalid left sibling: \
                     4294967294)"
     )]
     fn invalid_links_on_stream_strict() {
@@ -668,7 +668,7 @@ mod tests {
 
     #[test]
     #[should_panic(
-        expected = "Malformed directory entry (non-zero stream modified time: \
+        expected = "malformed directory entry (non-zero stream modified time: \
                     256)"
     )]
     fn non_zero_modified_time_on_stream_strict() {
@@ -711,7 +711,7 @@ mod tests {
 
     #[test]
     #[should_panic(
-        expected = "Malformed directory entry (non-null stream CLSID: \
+        expected = "malformed directory entry (non-null stream CLSID: \
                     04030201-0605-0807-0908-070605040302)"
     )]
     fn non_null_clsid_on_stream_strict() {
@@ -760,7 +760,7 @@ mod tests {
 
     #[test]
     #[should_panic(
-        expected = "Malformed directory entry (name not null-terminated)"
+        expected = "malformed directory entry (name not null-terminated)"
     )]
     fn non_null_terminated_name_strict() {
         let mut input: &[u8] = &NON_NULL_TERMINATED_NAME;
@@ -799,7 +799,7 @@ mod tests {
         );
         assert_eq!(
             result.err().unwrap().to_string(),
-            "Malformed directory entry (non-zero storage start sector: 58)"
+            "malformed directory entry (non-zero storage start sector: 58)"
         );
     }
 
@@ -817,7 +817,7 @@ mod tests {
         );
         assert_eq!(
             result.err().unwrap().to_string(),
-            "Malformed directory entry (non-zero storage stream length: 574)"
+            "malformed directory entry (non-zero storage stream length: 574)"
         );
     }
 
@@ -867,7 +867,7 @@ mod tests {
 
     #[test]
     #[should_panic(
-        expected = "Malformed directory entry (root entry name is \
+        expected = "malformed directory entry (root entry name is \
                     \\\"Foobar\\\", but should be \\\"Root Entry\\\")"
     )]
     fn root_entry_with_incorrect_name_strict() {

@@ -74,7 +74,7 @@ fn a_file_cut_inside_a_sector() {
         assert_eq!(
             strict_error(cut),
             format!(
-                "File is shorter than its FAT: sector {} is in use and ends \
+                "file is shorter than its FAT: sector {} is in use and ends \
                  at byte {}, but the file is only {} bytes long",
                 last_sector, len, kept
             )
@@ -83,7 +83,7 @@ fn a_file_cut_inside_a_sector() {
         assert_eq!(
             read(cut, "A"),
             Err(format!(
-                "File is truncated: sector {} ends at byte {}, but the file \
+                "file is truncated: sector {} ends at byte {}, but the file \
                  is only {} bytes long",
                 last_sector, len, kept
             ))
@@ -99,7 +99,7 @@ fn a_file_cut_before_its_last_sectors() {
     assert_eq!(
         strict_error(cut),
         format!(
-            "File is shorter than its FAT: sector {} is in use and ends at \
+            "file is shorter than its FAT: sector {} is in use and ends at \
              byte {}, but the file is only {} bytes long",
             len / 512 - 2,
             len,
@@ -109,7 +109,7 @@ fn a_file_cut_before_its_last_sectors() {
     // Permissive cuts the chain of "A" at the end of the file.
     assert_eq!(
         read(cut, "A"),
-        Err("Stream is 8000 bytes long, but its sector chain holds only \
+        Err("stream is 8000 bytes long, but its sector chain holds only \
              7168 bytes"
             .to_string())
     );
@@ -124,7 +124,7 @@ fn a_file_cut_inside_a_directory_sector() {
     assert_eq!(
         strict_error(cut),
         format!(
-            "File is shorter than its FAT: sector {} is in use and ends at \
+            "file is shorter than its FAT: sector {} is in use and ends at \
              byte {}, but the file is only {} bytes long",
             last_sector,
             len,
@@ -136,7 +136,7 @@ fn a_file_cut_inside_a_directory_sector() {
         Err(error) => assert_eq!(
             error.to_string(),
             format!(
-                "File is truncated: sector {} ends at byte {}, but the file \
+                "file is truncated: sector {} ends at byte {}, but the file \
                  is only {} bytes long",
                 last_sector,
                 len,
@@ -154,7 +154,7 @@ fn sectors_the_fat_does_not_cover() {
     let bytes = with_junk(bytes, (130 - sectors) * 512);
     assert_eq!(
         strict_error(&bytes),
-        "File has 130 sectors, but its FAT sectors hold only 128 entries"
+        "file has 130 sectors, but its FAT sectors hold only 128 entries"
     );
     assert_eq!(read(&bytes, "A"), Ok(vec![0x11; 8000]));
 }
@@ -165,7 +165,7 @@ fn bytes_after_the_last_whole_sector() {
         let bytes = with_junk(a_last(version), 3);
         assert_eq!(
             strict_error(&bytes),
-            "File ends with 3 bytes after its last whole sector"
+            "file ends with 3 bytes after its last whole sector"
         );
         assert_eq!(read(&bytes, "A"), Ok(vec![0x11; 8000]));
     }

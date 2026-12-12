@@ -231,7 +231,7 @@ impl<F> CompoundFile<F> {
         let path = internal::path::path_from_name_chain(&names);
         let stream_id = match self.stream_id_for_name_chain(&names) {
             Some(stream_id) => stream_id,
-            None => not_found!("No such object: {:?}", path),
+            None => not_found!("no such object: {:?}", path),
         };
         Ok(Entry::new(self.minialloc().dir_entry(stream_id), path))
     }
@@ -265,13 +265,13 @@ impl<F> CompoundFile<F> {
         let path = internal::path::path_from_name_chain(&names);
         let stream_id = match self.stream_id_for_name_chain(&names) {
             Some(stream_id) => stream_id,
-            None => not_found!("No such storage: {:?}", path),
+            None => not_found!("no such storage: {:?}", path),
         };
         let start = {
             let minialloc = self.minialloc();
             let dir_entry = minialloc.dir_entry(stream_id);
             if dir_entry.obj_type == ObjType::Stream {
-                invalid_input!("Not a storage: {:?}", path);
+                invalid_input!("not a storage: {:?}", path);
             }
             debug_assert!(
                 dir_entry.obj_type == ObjType::Storage
@@ -318,7 +318,7 @@ impl<F> CompoundFile<F> {
         let stream_id = match self.stream_id_for_name_chain(&names) {
             Some(stream_id) => stream_id,
             None => not_found!(
-                "No such object: {:?}",
+                "no such object: {:?}",
                 internal::path::path_from_name_chain(&names)
             ),
         };
@@ -402,10 +402,10 @@ impl<F: Seek> CompoundFile<F> {
         let path = internal::path::path_from_name_chain(&names);
         let stream_id = match self.stream_id_for_name_chain(&names) {
             Some(stream_id) => stream_id,
-            None => not_found!("No such stream: {:?}", path),
+            None => not_found!("no such stream: {:?}", path),
         };
         if self.minialloc().dir_entry(stream_id).obj_type != ObjType::Stream {
-            invalid_input!("Not a stream: {:?}", path);
+            invalid_input!("not a stream: {:?}", path);
         }
         Ok(Stream::new(&self.minialloc, stream_id, self.max_buffer_size))
     }
@@ -436,7 +436,7 @@ impl<F: Read + Seek> CompoundFile<F> {
         let inner_len = inner.seek(SeekFrom::End(0))?;
         if inner_len < consts::HEADER_LEN as u64 {
             invalid_data!(
-                "Invalid CFB file ({} bytes is too small)",
+                "invalid CFB file ({} bytes is too small)",
                 inner_len
             );
         }
@@ -450,14 +450,14 @@ impl<F: Read + Seek> CompoundFile<F> {
             > (consts::MAX_REGULAR_SECTOR as u64 + 1) * (sector_len as u64)
         {
             invalid_data!(
-                "Invalid CFB file ({} bytes is too large)",
+                "invalid CFB file ({} bytes is too large)",
                 inner_len
             );
         }
 
         if inner_len < header.version.sector_len() as u64 {
             invalid_data!(
-                "Invalid CFB file (length of {} < sector length of {})",
+                "invalid CFB file (length of {} < sector length of {})",
                 inner_len,
                 header.version.sector_len()
             );
@@ -469,7 +469,7 @@ impl<F: Read + Seek> CompoundFile<F> {
             && inner_len > 1 << 31
         {
             invalid_data!(
-                "Version 3 file is {} bytes long, but a version 3 file can be \
+                "version 3 file is {} bytes long, but a version 3 file can be \
                  at most 2 GB (2147483648 bytes)",
                 inner_len
             );
@@ -542,7 +542,7 @@ impl<F: Read + Seek> CompoundFile<F> {
             && header.num_difat_sectors as usize != difat_sector_ids.len()
         {
             invalid_data!(
-                "Incorrect DIFAT chain length (header says {}, actual is {})",
+                "incorrect DIFAT chain length (header says {}, actual is {})",
                 header.num_difat_sectors,
                 difat_sector_ids.len()
             );
@@ -567,7 +567,7 @@ impl<F: Read + Seek> CompoundFile<F> {
             && header.num_fat_sectors as usize != difat.len()
         {
             invalid_data!(
-                "Incorrect number of FAT sectors (header says {}, DIFAT says \
+                "incorrect number of FAT sectors (header says {}, DIFAT says \
                  {})",
                 header.num_fat_sectors,
                 difat.len()
@@ -670,19 +670,19 @@ impl<F: Read + Seek> CompoundFile<F> {
                 && dir_sector_count > header.num_dir_sectors
             {
                 invalid_data!(
-                    "Directory chain includes at least {} sectors which is greater than header num_dir_sectors {}",
+                    "directory chain includes at least {} sectors which is greater than header num_dir_sectors {}",
                     dir_sector_count,
                     header.num_dir_sectors
                 );
             }
             if current_dir_sector > consts::MAX_REGULAR_SECTOR {
                 invalid_data!(
-                    "Directory chain includes invalid sector index {}",
+                    "directory chain includes invalid sector index {}",
                     current_dir_sector
                 );
             } else if current_dir_sector >= num_sectors {
                 invalid_data!(
-                    "Directory chain includes sector index {}, but sector \
+                    "directory chain includes sector index {}, but sector \
                      count is only {}",
                     current_dir_sector,
                     num_sectors
@@ -690,7 +690,7 @@ impl<F: Read + Seek> CompoundFile<F> {
             }
             if seen_dir_sectors.contains(&current_dir_sector) {
                 invalid_data!(
-                    "Directory chain includes duplicate sector index {}",
+                    "directory chain includes duplicate sector index {}",
                     current_dir_sector,
                 );
             }
@@ -725,7 +725,7 @@ impl<F: Read + Seek> CompoundFile<F> {
                 && header.num_minifat_sectors as usize != chain.num_sectors()
             {
                 invalid_data!(
-                    "Incorrect MiniFAT chain length (header says {}, actual \
+                    "incorrect MiniFAT chain length (header says {}, actual \
                      is {})",
                     header.num_minifat_sectors,
                     chain.num_sectors()
@@ -787,7 +787,7 @@ impl<F: Read + Seek> CompoundFile<F> {
             if copy.minialloc().stream_id_for_child(parent_id, &name).is_some()
             {
                 already_exists!(
-                    "Cannot copy {:?} because its storage has more than one \
+                    "cannot copy {:?} because its storage has more than one \
                      entry with that name",
                     name
                 );
@@ -871,11 +871,11 @@ impl<F> CompoundFile<F> {
     /// a new entry is about to be created in.
     fn parent_storage_id(&self, names: &[&str]) -> io::Result<u32> {
         let Some(parent_id) = self.stream_id_for_name_chain(names) else {
-            not_found!("Parent storage doesn't exist");
+            not_found!("parent storage doesn't exist");
         };
         if self.minialloc().dir_entry(parent_id).obj_type == ObjType::Stream {
             invalid_input!(
-                "Parent {:?} is a stream, not a storage",
+                "parent {:?} is a stream, not a storage",
                 internal::path::path_from_name_chain(names)
             );
         }
@@ -992,13 +992,13 @@ impl<F: Read + Write + Seek> CompoundFile<F> {
                 != ObjType::Stream
             {
                 already_exists!(
-                    "Cannot create storage at {:?} because a \
+                    "cannot create storage at {:?} because a \
                                  storage already exists there",
                     path
                 );
             } else {
                 already_exists!(
-                    "Cannot create storage at {:?} because a \
+                    "cannot create storage at {:?} because a \
                                  stream already exists there",
                     path
                 );
@@ -1052,20 +1052,20 @@ impl<F: Read + Write + Seek> CompoundFile<F> {
         let mut names = internal::path::name_chain_from_path(path)?;
         let stream_id = match self.stream_id_for_name_chain(&names) {
             Some(parent_id) => parent_id,
-            None => not_found!("No such storage: {:?}", path),
+            None => not_found!("no such storage: {:?}", path),
         };
         {
             let minialloc = self.minialloc();
             let dir_entry = minialloc.dir_entry(stream_id);
             if dir_entry.obj_type == ObjType::Root {
-                invalid_input!("Cannot remove the root storage object");
+                invalid_input!("cannot remove the root storage object");
             }
             if dir_entry.obj_type == ObjType::Stream {
-                invalid_input!("Not a storage: {:?}", path);
+                invalid_input!("not a storage: {:?}", path);
             }
             debug_assert_eq!(dir_entry.obj_type, ObjType::Storage);
             if dir_entry.child != consts::NO_STREAM {
-                invalid_input!("Storage is not empty: {:?}", path);
+                invalid_input!("storage is not empty: {:?}", path);
             }
         }
         debug_assert!(!names.is_empty());
@@ -1129,14 +1129,14 @@ impl<F: Read + Write + Seek> CompoundFile<F> {
         let stream_id = match self.stream_id_for_name_chain(&names) {
             Some(stream_id) => stream_id,
             None => not_found!(
-                "No such storage: {:?}",
+                "no such storage: {:?}",
                 internal::path::path_from_name_chain(&names)
             ),
         };
         let mut minialloc = self.minialloc_mut();
         if minialloc.dir_entry(stream_id).obj_type == ObjType::Stream {
             invalid_input!(
-                "Not a storage: {:?}",
+                "not a storage: {:?}",
                 internal::path::path_from_name_chain(&names)
             );
         }
@@ -1176,13 +1176,13 @@ impl<F: Read + Write + Seek> CompoundFile<F> {
                 != ObjType::Stream
             {
                 already_exists!(
-                    "Cannot create stream at {:?} because a \
+                    "cannot create stream at {:?} because a \
                                  storage already exists there",
                     internal::path::path_from_name_chain(&names)
                 );
             } else if !overwrite {
                 already_exists!(
-                    "Cannot create new stream at {:?} because a \
+                    "cannot create new stream at {:?} because a \
                                  stream already exists there",
                     internal::path::path_from_name_chain(&names)
                 );
@@ -1221,13 +1221,13 @@ impl<F: Read + Write + Seek> CompoundFile<F> {
         let mut names = internal::path::name_chain_from_path(path)?;
         let stream_id = match self.stream_id_for_name_chain(&names) {
             Some(parent_id) => parent_id,
-            None => not_found!("No such stream: {:?}", path),
+            None => not_found!("no such stream: {:?}", path),
         };
         let (start_sector_id, is_in_mini_stream) = {
             let minialloc = self.minialloc();
             let dir_entry = minialloc.dir_entry(stream_id);
             if dir_entry.obj_type != ObjType::Stream {
-                invalid_input!("Not a stream: {:?}", path);
+                invalid_input!("not a stream: {:?}", path);
             }
             debug_assert_eq!(dir_entry.child, consts::NO_STREAM);
             (
@@ -1307,7 +1307,7 @@ impl<F: Read + Write + Seek> CompoundFile<F> {
         let path = internal::path::path_from_name_chain(&names);
         let stream_id = match self.stream_id_for_name_chain(&names) {
             Some(stream_id) => stream_id,
-            None => not_found!("No such object: {:?}", path),
+            None => not_found!("no such object: {:?}", path),
         };
         self.minialloc_mut().with_dir_entry_mut(stream_id, f)?;
         Ok(())
@@ -1382,7 +1382,7 @@ fn check_file_length(
         let end = (last_used as u64 + 2) * sector_len;
         if end > file_len {
             invalid_data!(
-                "File is shorter than its FAT: sector {} is in use and ends \
+                "file is shorter than its FAT: sector {} is in use and ends \
                  at byte {}, but the file is only {} bytes long",
                 last_used,
                 end,
@@ -1393,7 +1393,7 @@ fn check_file_length(
     let whole_sectors = file_len / sector_len - 1;
     if whole_sectors > fat.len() as u64 {
         invalid_data!(
-            "File has {} sectors, but its FAT sectors hold only {} entries",
+            "file has {} sectors, but its FAT sectors hold only {} entries",
             whole_sectors,
             fat.len()
         );
@@ -1401,7 +1401,7 @@ fn check_file_length(
     let trailing = file_len % sector_len;
     if trailing != 0 {
         invalid_data!(
-            "File ends with {} bytes after its last whole sector",
+            "file ends with {} bytes after its last whole sector",
             trailing
         );
     }
@@ -1420,7 +1420,7 @@ fn past_end_of_file(
     io::Error::new(
         io::ErrorKind::InvalidData,
         format!(
-            "File is truncated: {} {} starts at byte {}, but the file is \
+            "file is truncated: {} {} starts at byte {}, but the file is \
              only {} bytes long",
             what, sector, start, file_len
         ),
@@ -1504,7 +1504,7 @@ mod tests {
         let result = CompoundFile::open_strict(Cursor::new(data));
         assert_eq!(
             result.err().unwrap().to_string(),
-            "Malformed FAT (FAT has 128 entries, but file has only 2 sectors)"
+            "malformed FAT (FAT has 128 entries, but file has only 2 sectors)"
         );
     }
 
@@ -1600,7 +1600,7 @@ mod tests {
         let result = CompoundFile::open_strict(Cursor::new(data));
         assert_eq!(
             result.err().unwrap().to_string(),
-            "Incorrect number of FAT sectors (header says 110, DIFAT says 236)",
+            "incorrect number of FAT sectors (header says 110, DIFAT says 236)",
         );
     }
 

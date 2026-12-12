@@ -70,7 +70,7 @@ fn a_root_entry_with_a_sibling() {
         CompoundFile::open_strict(Cursor::new(bytes.clone()))
             .unwrap_err()
             .to_string(),
-        "Malformed directory (root entry has siblings (left none, right 2))"
+        "malformed directory (root entry has siblings (left none, right 2))"
     );
 
     // Permissive ignores the sibling, as `walk` does: the path finds the

@@ -58,7 +58,7 @@ fn can_read(path: &Path) {
 /// Regression test for https://github.com/mdsteele/rust-cfb/issues/16.
 #[test]
 #[should_panic(
-    expected = "Found reference to mini sector 123456789, but MiniFAT has \
+    expected = "found reference to mini sector 123456789, but MiniFAT has \
                 only 2 entries"
 )]
 fn invalid_mini_sector_issue_16() {
@@ -158,7 +158,7 @@ fn infinite_loop_difat_issue_17() {
 
 #[test]
 #[should_panic(
-    expected = "Invalid CFB file (length of 512 < sector length of 4096)"
+    expected = "invalid CFB file (length of 512 < sector length of 4096)"
 )]
 fn sector_panic_pr_24() {
     let data = vec![
@@ -459,7 +459,7 @@ fn open_strict_difat_terminate_freesect() {
 /// Regression test for https://github.com/mdsteele/rust-cfb/issues/52.
 #[test]
 #[should_panic(
-    expected = "Directory chain includes at least 2 sectors which is greater than header num_dir_sectors 1"
+    expected = "directory chain includes at least 2 sectors which is greater than header num_dir_sectors 1"
 )]
 fn invalid_num_dir_sectors_issue_52() {
     // Create a CFB file with 2 sectors for the directory.
@@ -875,7 +875,7 @@ fn truncated_before_a_fat_sector() {
         assert_eq!(
             open_error(&bytes, strict),
             format!(
-                "File is truncated: FAT sector {} starts at byte {}, but \
+                "file is truncated: FAT sector {} starts at byte {}, but \
                  the file is only {} bytes long",
                 second_fat_sector, start, start
             )
@@ -894,7 +894,7 @@ fn truncated_before_a_difat_sector() {
         assert_eq!(
             open_error(&bytes, strict),
             format!(
-                "File is truncated: DIFAT sector {} starts at byte {}, but \
+                "file is truncated: DIFAT sector {} starts at byte {}, but \
                  the file is only {} bytes long",
                 first_difat_sector, start, start
             )

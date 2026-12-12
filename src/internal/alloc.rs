@@ -9,9 +9,9 @@ use std::mem::size_of;
 //===========================================================================//
 
 macro_rules! malformed {
-    ($e:expr) => { invalid_data!("Malformed FAT ({})", $e) };
+    ($e:expr) => { invalid_data!("malformed FAT ({})", $e) };
     ($fmt:expr, $($arg:tt)+) => {
-        invalid_data!("Malformed FAT ({})", format!($fmt, $($arg)+))
+        invalid_data!("malformed FAT ({})", format!($fmt, $($arg)+))
     };
 }
 
@@ -93,7 +93,7 @@ impl<F> Allocator<F> {
     fn check_fat_entry_in_file(&self, index: usize) -> io::Result<()> {
         if index >= self.fat_entries_in_file() {
             invalid_data!(
-                "Cannot change FAT entry {}: the FAT sectors in the file \
+                "cannot change FAT entry {}: the FAT sectors in the file \
                  hold only {} entries",
                 index,
                 self.fat_entries_in_file()
@@ -131,7 +131,7 @@ impl<F> Allocator<F> {
         let index = sector_id as usize;
         if index >= self.fat.len() {
             invalid_data!(
-                "Found reference to sector {}, but FAT has only {} entries",
+                "found reference to sector {}, but FAT has only {} entries",
                 index,
                 self.fat.len()
             );
@@ -530,7 +530,7 @@ impl<F: Write + Seek> Allocator<F> {
         self.check_size_limit(1)?;
         if self.fat.len() > self.fat_entries_in_file() {
             invalid_data!(
-                "Cannot add a sector: the file has {} sectors, but its FAT \
+                "cannot add a sector: the file has {} sectors, but its FAT \
                  sectors hold only {} entries",
                 self.fat.len(),
                 self.fat_entries_in_file()
@@ -570,7 +570,7 @@ impl<F: Write + Seek> Allocator<F> {
         let file_len = (self.sectors_after_appending(count) + 1) * sector_len;
         if file_len > consts::MAX_V3_FILE_LEN {
             return Err(io::Error::other(format!(
-                "The compound file is too large: a version 3 file can be \
+                "the compound file is too large: a version 3 file can be \
                      at most {} bytes long, and this change would make it {} \
                      bytes long",
                 consts::MAX_V3_FILE_LEN,
@@ -842,7 +842,7 @@ mod tests {
 
     #[test]
     #[should_panic(
-        expected = "Malformed FAT (FAT has 3 entries, but file has only 2 \
+        expected = "malformed FAT (FAT has 3 entries, but file has only 2 \
                     sectors)"
     )]
     fn fat_longer_than_file() {
@@ -877,7 +877,7 @@ mod tests {
 
     #[test]
     #[should_panic(
-        expected = "Malformed FAT (FAT has 2 entries, but DIFAT lists 3 as \
+        expected = "malformed FAT (FAT has 2 entries, but DIFAT lists 3 as \
                     a DIFAT sector)"
     )]
     fn difat_sector_out_of_range() {
@@ -891,7 +891,7 @@ mod tests {
 
     #[test]
     #[should_panic(
-        expected = "Malformed FAT (DIFAT sector 1 is not marked as such in \
+        expected = "malformed FAT (DIFAT sector 1 is not marked as such in \
                     the FAT)"
     )]
     fn difat_sector_not_marked_in_fat_strict() {
@@ -927,7 +927,7 @@ mod tests {
 
     #[test]
     #[should_panic(
-        expected = "Malformed FAT (FAT has 2 entries, but DIFAT lists 3 as a \
+        expected = "malformed FAT (FAT has 2 entries, but DIFAT lists 3 as a \
                     FAT sector)"
     )]
     fn fat_sector_out_of_range() {
@@ -938,7 +938,7 @@ mod tests {
 
     #[test]
     #[should_panic(
-        expected = "Malformed FAT (FAT sector 1 is not marked as such in the \
+        expected = "malformed FAT (FAT sector 1 is not marked as such in the \
                     FAT)"
     )]
     fn fat_sector_not_marked_in_fat_strict() {
@@ -963,7 +963,7 @@ mod tests {
 
     #[test]
     #[should_panic(
-        expected = "Malformed FAT (FAT has 2 entries, but sector 1 points to \
+        expected = "malformed FAT (FAT has 2 entries, but sector 1 points to \
                     2)"
     )]
     fn pointee_out_of_range_strict() {
@@ -1037,7 +1037,7 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "Malformed FAT (sector 3 pointed to twice)")]
+    #[should_panic(expected = "malformed FAT (sector 3 pointed to twice)")]
     fn double_pointee_strict() {
         let difat = vec![0];
         let fat = vec![consts::FAT_SECTOR, 3, 3, consts::END_OF_CHAIN];
@@ -1058,7 +1058,7 @@ mod tests {
 
     #[test]
     #[should_panic(
-        expected = "Malformed FAT (sector 1 points to 2, which is marked free)"
+        expected = "malformed FAT (sector 1 points to 2, which is marked free)"
     )]
     fn free_pointee_strict() {
         let difat = vec![0];
@@ -1081,7 +1081,7 @@ mod tests {
 
     #[test]
     #[should_panic(
-        expected = "Malformed FAT (sector 1 points to 0, which is a FAT \
+        expected = "malformed FAT (sector 1 points to 0, which is a FAT \
                     sector)"
     )]
     fn fat_sector_pointee_strict() {
@@ -1102,7 +1102,7 @@ mod tests {
 
     #[test]
     #[should_panic(
-        expected = "Malformed FAT (0xFFFFFFFB is not a valid FAT entry)"
+        expected = "malformed FAT (0xFFFFFFFB is not a valid FAT entry)"
     )]
     fn invalid_pointee() {
         let difat = vec![0];
