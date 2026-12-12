@@ -69,7 +69,7 @@ fn a_mini_stream_in_the_directory() {
     assert_eq!(
         strict_error(&bytes),
         format!(
-            "The mini stream uses sector {}, which the directory also uses",
+            "the mini stream uses sector {}, which the directory also uses",
             dir_sector
         )
     );

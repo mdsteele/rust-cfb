@@ -290,7 +290,7 @@ impl<'a, F: Seek> Seek for Sector<'a, F> {
             }
         };
         if new_offset < 0 || new_offset > self.len() as i64 {
-            panic!("Internal error: cannot seek outside of sector");
+            panic!("internal error: cannot seek outside of sector");
         }
         self.inner.seek(SeekFrom::Current(new_offset - old_offset))?;
         self.offset_within_sector = new_offset as usize;

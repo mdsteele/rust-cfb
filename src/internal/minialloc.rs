@@ -300,7 +300,7 @@ impl<F> MiniAllocator<F> {
                     owner_name(other)
                 );
                 if validation.is_strict() {
-                    invalid_data!("{}", capitalize(&overlap));
+                    invalid_data!("{}", overlap);
                 }
                 self.mini_stream_overlap.get_or_insert(overlap);
             }
@@ -453,14 +453,6 @@ fn owner_name(owner: u32) -> &'static str {
         MINIFAT => "MiniFAT",
         MINI_STREAM => "mini stream",
         _ => "stream",
-    }
-}
-
-fn capitalize(text: &str) -> String {
-    let mut chars = text.chars();
-    match chars.next() {
-        Some(first) => first.to_uppercase().chain(chars).collect(),
-        None => String::new(),
     }
 }
 
