@@ -263,7 +263,7 @@ impl<F: Read + Seek> Seek for Stream<F> {
                 SeekFrom::Start(delta) => {
                     if delta > self.total_len {
                         invalid_input!(
-                        "Cannot seek to {} bytes from start, because stream \
+                        "cannot seek to {} bytes from start, because stream \
                          length is only {} bytes",
                         delta, self.total_len,
                     );
@@ -273,14 +273,14 @@ impl<F: Read + Seek> Seek for Stream<F> {
                 SeekFrom::End(delta) => {
                     if delta > 0 {
                         invalid_input!(
-                        "Cannot seek to {} bytes past the end of the stream",
+                        "cannot seek to {} bytes past the end of the stream",
                         delta,
                     );
                     } else {
                         let delta = (-delta) as u64;
                         if delta > self.total_len {
                             invalid_input!(
-                                "Cannot seek to {} bytes before end, because \
+                                "cannot seek to {} bytes before end, because \
                              stream length is only {} bytes",
                                 delta,
                                 self.total_len,
@@ -296,7 +296,7 @@ impl<F: Read + Seek> Seek for Stream<F> {
                         let delta = (-delta) as u64;
                         if delta > old_pos {
                             invalid_input!(
-                            "Cannot seek to {} bytes before current position, \
+                            "cannot seek to {} bytes before current position, \
                              which is only {}",
                             delta, old_pos,
                         );
@@ -307,7 +307,7 @@ impl<F: Read + Seek> Seek for Stream<F> {
                         let remaining = self.total_len - old_pos;
                         if delta > remaining {
                             invalid_input!(
-                            "Cannot seek to {} bytes after current position, \
+                            "cannot seek to {} bytes after current position, \
                              because there are only {} bytes remaining in the \
                              stream",
                             delta, remaining,
@@ -495,7 +495,7 @@ fn check_chain_holds(
 ) -> io::Result<()> {
     if chain_len < end {
         invalid_data!(
-            "Stream is {} bytes long, but its sector chain holds only {} \
+            "stream is {} bytes long, but its sector chain holds only {} \
              bytes",
             stream_len,
             chain_len

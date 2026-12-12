@@ -76,7 +76,7 @@ fn a_stream_starting_past_the_fat() {
     check(
         bytes,
         "/big",
-        "Stream \"big\" has a broken sector chain (Found reference to \
+        "stream \"big\" has a broken sector chain (found reference to \
          sector 5000, but FAT has only {} entries)",
     );
 }
@@ -92,7 +92,7 @@ fn a_stream_whose_chain_breaks() {
     check(
         bytes,
         "/big",
-        "Malformed FAT (sector {} points to {}, which is a DIFAT sector)",
+        "malformed FAT (sector {} points to {}, which is a DIFAT sector)",
     );
 }
 
@@ -104,7 +104,7 @@ fn a_stream_longer_than_its_chain() {
     check(
         bytes,
         "/big",
-        "Stream \"big\" is 6000 bytes long, but its sector chain holds \
+        "stream \"big\" is 6000 bytes long, but its sector chain holds \
          only 5120 bytes",
     );
 }
@@ -117,7 +117,7 @@ fn a_mini_stream_starting_past_the_minifat() {
     check(
         bytes,
         "/small",
-        "Stream \"small\" has a broken sector chain (Found reference to \
+        "stream \"small\" has a broken sector chain (found reference to \
          mini sector 500, but MiniFAT has only {} entries)",
     );
 }
@@ -130,7 +130,7 @@ fn a_mini_stream_longer_than_its_chain() {
     check(
         bytes,
         "/small",
-        "Stream \"small\" is 200 bytes long, but its sector chain holds \
+        "stream \"small\" is 200 bytes long, but its sector chain holds \
          only 128 bytes",
     );
 }

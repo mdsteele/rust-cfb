@@ -367,7 +367,7 @@ fn fat_entries_past_the_end_of_the_file() {
         let message = if stale == 0 {
             "FAT has"
         } else {
-            "File is shorter than its FAT"
+            "file is shorter than its FAT"
         };
         assert_strict_fails(&bytes, message);
 

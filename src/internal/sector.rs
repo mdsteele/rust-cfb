@@ -58,7 +58,7 @@ impl<F: Seek> Sectors<F> {
         let last_sector = end.saturating_sub(1) / sector_len;
         if last_sector >= self.num_sectors as u64 {
             invalid_data!(
-                "Tried to access sector {}, but sector count is only {}",
+                "tried to access sector {}, but sector count is only {}",
                 last_sector,
                 self.num_sectors
             );
@@ -98,7 +98,7 @@ impl<F: Seek> Sectors<F> {
         debug_assert!(offset_within_sector <= self.sector_len() as u64);
         if sector_id >= self.num_sectors {
             invalid_data!(
-                "Tried to seek to sector {}, but sector count is only {}",
+                "tried to seek to sector {}, but sector count is only {}",
                 sector_id,
                 self.num_sectors
             );
@@ -169,7 +169,7 @@ impl<F: Write + Seek> Sectors<F> {
     ) -> io::Result<()> {
         match sector_id.cmp(&self.num_sectors) {
             cmp::Ordering::Greater => invalid_data!(
-                "Tried to initialize sector {}, but sector count is only {}",
+                "tried to initialize sector {}, but sector count is only {}",
                 sector_id,
                 self.num_sectors
             ),
@@ -200,7 +200,7 @@ fn truncated<F: Seek>(inner: &mut F, sector_len: usize) -> io::Error {
     io::Error::new(
         io::ErrorKind::InvalidData,
         format!(
-            "File is truncated: sector {} ends at byte {}, but the file is \
+            "file is truncated: sector {} ends at byte {}, but the file is \
              only {} bytes long",
             sector_id,
             (sector_id + 2) * sector_len,

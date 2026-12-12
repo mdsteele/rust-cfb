@@ -75,7 +75,7 @@ fn a_mini_stream_in_the_directory() {
     );
 
     let refusal = format!(
-        "Cannot change streams shorter than 4096 bytes, because the mini \
+        "cannot change streams shorter than 4096 bytes, because the mini \
          stream uses sector {}, which the directory also uses",
         dir_sector
     );
@@ -121,7 +121,7 @@ fn a_mini_stream_in_a_large_stream() {
     assert_eq!(
         strict_error(&bytes),
         format!(
-            "Stream \"Large\" uses sector {}, which is already in use",
+            "stream \"Large\" uses sector {}, which is already in use",
             large_sector
         )
     );
@@ -132,7 +132,7 @@ fn a_mini_stream_in_a_large_stream() {
     assert_eq!(
         stream.flush().unwrap_err().to_string(),
         format!(
-            "Cannot change streams shorter than 4096 bytes, because the mini \
+            "cannot change streams shorter than 4096 bytes, because the mini \
              stream uses sector {}, which stream \"Large\" also uses",
             large_sector
         )
