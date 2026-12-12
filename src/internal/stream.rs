@@ -202,6 +202,13 @@ impl<F: Read + Seek> Read for Stream<F> {
                     "stream is too large to read into memory",
                 )
             })?;
+        // Nothing left to read.  The spec gives an empty stream's start
+        // sector no meaning: writers normally put END_OF_CHAIN there (as
+        // Windows and this crate do), but whatever it holds, the stream
+        // reads as empty without its chain being looked at.
+        if remaining == 0 {
+            return Ok(buffered_len);
+        }
         // A malformed file can claim any length for a stream; the chain
         // behind it bounds what can actually be read, so reserve no more
         // than that.

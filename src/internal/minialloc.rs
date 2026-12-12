@@ -263,6 +263,43 @@ impl<F> MiniAllocator<F> {
                     |sector_id| self.directory.next_sector(sector_id),
                 )
             };
+            let shared = match shared {
+                ChainWalk::Sectors(num_sectors) => {
+                    let sector_len = if is_mini {
+                        consts::MINI_SECTOR_LEN
+                    } else {
+                        self.directory.sector_len()
+                    } as u64;
+                    let chain_len = num_sectors * sector_len;
+                    if validation.is_strict()
+                        && dir_entry.stream_len > chain_len
+                    {
+                        invalid_data!(
+                            "Stream {:?} is {} bytes long, but its sector \
+                             chain holds only {} bytes",
+                            dir_entry.name,
+                            dir_entry.stream_len,
+                            chain_len
+                        );
+                    }
+                    None
+                }
+                ChainWalk::Shared(sector_id, other_stream_id) => {
+                    Some((sector_id, other_stream_id))
+                }
+                ChainWalk::Broken(error) => {
+                    // Reading the stream reports this; Strict rejects it
+                    // here, so that a file it accepts reads in full.
+                    if validation.is_strict() {
+                        invalid_data!(
+                            "Stream {:?} has a broken sector chain ({})",
+                            dir_entry.name,
+                            error
+                        );
+                    }
+                    None
+                }
+            };
             if let Some((sector_id, other_stream_id)) = shared {
                 if validation.is_strict() {
                     invalid_data!(
@@ -297,26 +334,39 @@ impl<F> MiniAllocator<F> {
 
 /// Records the sectors of the chain starting at `start_sector_id` in
 /// `claimed` as used by `stream_id`, stopping at the first one that was
-/// already there, and returning it and the stream using it.  A chain that
-/// turns out to be invalid is left for reading it to report.
+/// already there or where the chain breaks.
 fn claim_chain(
     claimed: &mut FnvHashMap<u32, u32>,
     stream_id: u32,
     start_sector_id: u32,
     next: impl Fn(u32) -> io::Result<u32>,
-) -> Option<(u32, u32)> {
+) -> ChainWalk {
     let mut sector_id = start_sector_id;
+    let mut num_sectors = 0;
     while sector_id != consts::END_OF_CHAIN {
-        let Ok(next_sector_id) = next(sector_id) else {
-            break;
+        let next_sector_id = match next(sector_id) {
+            Ok(next_sector_id) => next_sector_id,
+            Err(error) => return ChainWalk::Broken(error),
         };
         if let Some(&other_stream_id) = claimed.get(&sector_id) {
-            return Some((sector_id, other_stream_id));
+            return ChainWalk::Shared(sector_id, other_stream_id);
         }
         claimed.insert(sector_id, stream_id);
+        num_sectors += 1;
         sector_id = next_sector_id;
     }
-    None
+    ChainWalk::Sectors(num_sectors)
+}
+
+/// What walking a stream's sector chain found.
+enum ChainWalk {
+    /// The chain ends properly after this many sectors.
+    Sectors(u64),
+    /// The chain runs into this sector, which the given stream (or a
+    /// structure, for `NO_STREAM`) already uses.
+    Shared(u32, u32),
+    /// The chain breaks: a link is out of range or not a sector.
+    Broken(io::Error),
 }
 
 impl<F: Seek> MiniAllocator<F> {
