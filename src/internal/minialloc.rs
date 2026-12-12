@@ -144,6 +144,7 @@ impl<F> MiniAllocator<F> {
     }
 
     fn validate(&mut self, validation: Validation) -> io::Result<()> {
+        self.validate_mini_stream_len(validation)?;
         let root_entry = self.directory.root_dir_entry();
         let root_stream_mini_sectors =
             root_entry.stream_len / (consts::MINI_SECTOR_LEN as u64);
@@ -205,6 +206,57 @@ impl<F> MiniAllocator<F> {
             }
         }
         self.validate_stream_chains(validation)
+    }
+
+    /// Checks that the mini stream's chain holds the mini stream's length,
+    /// which the root entry gives.  Under Permissive validation, a longer
+    /// length is cut back to what the chain holds (none at all if there is
+    /// no chain), so that the mini stream grows from its real end.
+    fn validate_mini_stream_len(
+        &mut self,
+        validation: Validation,
+    ) -> io::Result<()> {
+        let root_entry = self.directory.root_dir_entry();
+        let stream_len = root_entry.stream_len;
+        if stream_len == 0 {
+            return Ok(());
+        }
+        // Walk only as far as the length needs, and no further than the FAT
+        // allows: a chain that loops never reaches END_OF_CHAIN.
+        let sector_len = self.directory.sector_len() as u64;
+        let needed = stream_len
+            .div_ceil(sector_len)
+            .min(self.directory.fat_len() as u64);
+        let mut sector_id = root_entry.start_sector;
+        let mut sectors = 0;
+        while sectors < needed && sector_id != consts::END_OF_CHAIN {
+            // A broken link ends the chain: it holds what came before.
+            let Ok(next) = self.directory.next_sector(sector_id) else {
+                break;
+            };
+            sector_id = next;
+            sectors += 1;
+        }
+        let chain_len = sectors * sector_len;
+        if stream_len > chain_len {
+            if validation.is_strict() {
+                malformed!(
+                    "root entry gives a mini stream of {} bytes, but its \
+                     sector chain holds only {} bytes",
+                    stream_len,
+                    chain_len
+                );
+            }
+            // With nothing usable left, the start sector goes too, so that
+            // the mini stream starts a new chain when it grows.
+            let start_sector = if chain_len == 0 {
+                consts::END_OF_CHAIN
+            } else {
+                root_entry.start_sector
+            };
+            self.directory.repair_root_stream(start_sector, chain_len);
+        }
+        Ok(())
     }
 
     /// Checks that no sector or mini sector is used by more than one stream.
@@ -560,7 +612,7 @@ impl<F: Write + Seek> MiniAllocator<F> {
             self.set_minifat(last_mini_sector, mini_sectors[0])?;
         }
         if appended > 0 {
-            self.append_mini_sectors(appended)?;
+            self.append_mini_sectors()?;
         }
         Ok(mini_sectors)
     }
@@ -608,16 +660,18 @@ impl<F: Write + Seek> MiniAllocator<F> {
         Ok(new_mini_sector)
     }
 
-    /// Adds `count` mini sectors to the end of the mini stream, adding
-    /// regular sectors to its chain as needed.
-    fn append_mini_sectors(&mut self, count: usize) -> io::Result<()> {
+    /// Grows the mini stream to hold the mini sectors just added to the
+    /// MiniFAT, adding regular sectors to its chain as needed.
+    fn append_mini_sectors(&mut self) -> io::Result<()> {
         let mini_stream_start_sector =
             self.directory.root_dir_entry().start_sector;
         let mini_stream_len = self.directory.root_dir_entry().stream_len;
         debug_assert_eq!(mini_stream_len % consts::MINI_SECTOR_LEN as u64, 0);
         let sector_len = self.directory.sector_len() as u64;
-        let new_mini_stream_len =
-            mini_stream_len + (count * consts::MINI_SECTOR_LEN) as u64;
+        // New mini sectors are numbered after the MiniFAT's last entry,
+        // which a mini stream may already reach past.
+        let new_mini_stream_len = mini_stream_len
+            .max((self.minifat.len() * consts::MINI_SECTOR_LEN) as u64);
 
         let new_start_sector = if mini_stream_start_sector
             == consts::END_OF_CHAIN
