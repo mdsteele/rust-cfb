@@ -1,11 +1,13 @@
 #![no_main]
-//! Opens a fuzzed file and changes it.
+//! Opens a fuzzed file and changes it: the write side on malformed input.
 //!
 //! The input is a count of changes, the changes (four bytes each), and the
 //! file.  A file Strict validation accepts must take every change, come out
-//! still passing Strict, read back what was written, keep every stream it
-//! didn't touch, and grow by only about what was written.  Files Strict
-//! rejects are skipped.
+//! still passing Strict, read back what was written, and keep every stream
+//! it didn't touch.  A file only Permissive validation opens may refuse a
+//! change, but must not panic, and streams written to must read back what
+//! was written.  Either way the file may only grow by about what was
+//! written.
 //!
 //! Seed the corpus with valid files first, as random bytes rarely parse:
 //!
@@ -27,25 +29,31 @@ fuzz_target!(|data: &[u8]| {
     }
     let (ops, file) = rest.split_at(count * 4);
 
-    let mut comp = match CompoundFile::open_strict(Cursor::new(file.to_vec()))
-    {
-        Ok(comp) => comp,
-        Err(_) => return,
-    };
+    let (mut comp, strict) =
+        match CompoundFile::open_strict(Cursor::new(file.to_vec())) {
+            Ok(comp) => (comp, true),
+            Err(_) => match CompoundFile::open(Cursor::new(file.to_vec())) {
+                Ok(comp) => (comp, false),
+                Err(_) => return,
+            },
+        };
     let mut model: BTreeMap<String, Vec<u8>> = BTreeMap::new();
     for entry in comp.walk().filter(|e| e.is_stream()).collect::<Vec<_>>() {
         let path = entry.path().to_str().unwrap().to_string();
         let mut content = Vec::new();
-        comp.open_stream(&path)
-            .and_then(|mut s| s.read_to_end(&mut content))
-            .unwrap_or_else(|e| {
-                panic!("{} unreadable in a file Strict accepted: {}", path, e)
-            });
-        model.insert(path, content);
+        let read = comp
+            .open_stream(&path)
+            .and_then(|mut s| s.read_to_end(&mut content));
+        if read.is_ok() {
+            model.insert(path, content);
+        } else {
+            assert!(!strict, "{} unreadable in a file Strict accepted", path);
+        }
     }
     let paths: Vec<String> = model.keys().cloned().collect();
 
     let mut written = 0usize;
+    let mut touched: Vec<String> = Vec::new();
     for op in ops.chunks(4) {
         let (kind, which, len, fill) =
             (op[0], op[1] as usize, LENS[(op[2] % 8) as usize], op[3]);
@@ -108,37 +116,58 @@ fuzz_target!(|data: &[u8]| {
             }
         };
         if let Err(error) = result {
-            panic!(
+            assert!(
+                !strict,
                 "a change to {} failed on a file Strict accepted: {}",
                 path, error
             );
+            // The change may have been partly made; stop checking it.
+            model.remove(&path);
+            touched.retain(|t| t != &path);
+            continue;
         }
+        touched.push(path);
     }
-    if let Err(error) = comp.flush() {
-        panic!("flush failed on a file Strict accepted: {}", error);
+    if comp.flush().is_err() {
+        assert!(!strict, "flush failed on a file Strict accepted");
+        return;
     }
     let out = comp.into_inner().into_inner();
     let allowed = file.len() + 2 * written + 64 * 1024;
     assert!(
         out.len() <= allowed,
-        "grew from {} to {} bytes, writing {}",
+        "{}: grew from {} to {} bytes, writing {}",
+        if strict { "Strict" } else { "Permissive" },
         file.len(),
         out.len(),
         written
     );
 
-    let mut comp =
-        CompoundFile::open_strict(Cursor::new(out)).unwrap_or_else(|e| {
-            panic!("the changed file no longer passes Strict: {}", e)
-        });
+    let reopened = if strict {
+        CompoundFile::open_strict(Cursor::new(out))
+            .expect("a changed file Strict accepted no longer passes Strict")
+    } else {
+        match CompoundFile::open(Cursor::new(out)) {
+            Ok(comp) => comp,
+            Err(_) => return,
+        }
+    };
+    let mut comp = reopened;
     for (path, content) in &model {
+        // Under Permissive, untouched streams may read differently (they
+        // may share sectors with what changed); written ones may not.
+        if !strict && !touched.contains(path) {
+            continue;
+        }
         let mut back = Vec::new();
+        let mode = if strict { "Strict" } else { "Permissive" };
         comp.open_stream(path)
             .and_then(|mut s| s.read_to_end(&mut back))
-            .unwrap_or_else(|e| panic!("{}: {}", path, e));
+            .unwrap_or_else(|e| panic!("{}: {}: {}", mode, path, e));
         assert!(
             back == *content,
-            "{} reads back {} bytes, differing from what was written",
+            "{}: {} reads back {} bytes, differing from what was written",
+            mode,
             path,
             back.len()
         );
