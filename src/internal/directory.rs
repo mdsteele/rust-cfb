@@ -10,9 +10,9 @@ use std::io::{self, Seek, Write};
 //===========================================================================//
 
 macro_rules! malformed {
-    ($e:expr) => { invalid_data!("Malformed directory ({})", $e) };
+    ($e:expr) => { invalid_data!("malformed directory ({})", $e) };
     ($fmt:expr, $($arg:tt)+) => {
-        invalid_data!("Malformed directory ({})", format!($fmt, $($arg)+))
+        invalid_data!("malformed directory ({})", format!($fmt, $($arg)+))
     };
 }
 
@@ -601,7 +601,7 @@ fn seek_within_dir_entry<'a, F: Seek>(
     let sector_index = (stream_id / dir_entries_per_sector) as usize;
     let Some(&directory_sector) = dir_sector_ids.get(sector_index) else {
         invalid_data!(
-            "Directory entry {} is beyond the {} directory sectors",
+            "directory entry {} is beyond the {} directory sectors",
             stream_id,
             dir_sector_ids.len()
         );
@@ -653,7 +653,7 @@ impl<F: Write + Seek> Directory<F> {
             ) == Ordering::Equal
             {
                 invalid_data!(
-                    "Cannot modify storage {:?}: it has more than one entry \
+                    "cannot modify storage {:?}: it has more than one entry \
                      named {:?}",
                     self.dir_entry(parent_id).name,
                     name
@@ -1045,14 +1045,14 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "Malformed directory (root entry is missing)")]
+    #[should_panic(expected = "malformed directory (root entry is missing)")]
     fn no_root_entry() {
         make_directory(vec![], Validation::Permissive);
     }
 
     #[test]
     #[should_panic(
-        expected = "Malformed directory (root stream len is 147, but should \
+        expected = "malformed directory (root stream len is 147, but should \
                     be multiple of 64)"
     )]
     fn invalid_mini_stream_len() {
@@ -1063,7 +1063,7 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "Malformed directory (loop in tree)")]
+    #[should_panic(expected = "malformed directory (loop in tree)")]
     fn storage_is_child_of_itself() {
         let mut root_entry = DirEntry::empty_root_entry();
         root_entry.child = 1;
@@ -1075,7 +1075,7 @@ mod tests {
 
     #[test]
     #[should_panic(
-        expected = "Malformed directory (root entry has object type Storage)"
+        expected = "malformed directory (root entry has object type Storage)"
     )]
     fn root_has_wrong_type() {
         let mut root_entry = DirEntry::empty_root_entry();
@@ -1085,7 +1085,7 @@ mod tests {
 
     #[test]
     #[should_panic(
-        expected = "Malformed directory (non-root entry with object type Root)"
+        expected = "malformed directory (non-root entry with object type Root)"
     )]
     fn nonroot_has_wrong_type() {
         let mut root_entry = DirEntry::empty_root_entry();
@@ -1121,7 +1121,7 @@ mod tests {
 
     #[test]
     #[should_panic(
-        expected = "Malformed directory (RB tree has adjacent red nodes)"
+        expected = "malformed directory (RB tree has adjacent red nodes)"
     )]
     fn adjacent_red_nodes_strict() {
         make_directory(

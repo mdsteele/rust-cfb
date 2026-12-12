@@ -21,7 +21,7 @@ fn walk_to_vec(entries: &[Entry]) -> Vec<&Path> {
 // Tests for creating compound files:
 
 #[test]
-#[should_panic(expected = "Invalid CFB file (12 bytes is too small)")]
+#[should_panic(expected = "invalid CFB file (12 bytes is too small)")]
 fn file_too_small() {
     let cursor = Cursor::new([1u8, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
     CompoundFile::open(cursor).unwrap();
@@ -164,7 +164,7 @@ fn walk_directory_tree() {
 }
 
 #[test]
-#[should_panic(expected = "Not a storage: \\\"/foo\\\"")]
+#[should_panic(expected = "not a storage: \\\"/foo\\\"")]
 fn read_storage_on_stream() {
     let cursor = Cursor::new(Vec::new());
     let mut comp = CompoundFile::create(cursor).expect("create");
@@ -173,7 +173,7 @@ fn read_storage_on_stream() {
 }
 
 #[test]
-#[should_panic(expected = "Not a stream: \\\"/foo\\\"")]
+#[should_panic(expected = "not a stream: \\\"/foo\\\"")]
 fn open_stream_on_storage() {
     let cursor = Cursor::new(Vec::new());
     let mut comp = CompoundFile::create(cursor).expect("create");
@@ -264,7 +264,7 @@ fn storage_clsids() {
 }
 
 #[test]
-#[should_panic(expected = "No such storage")]
+#[should_panic(expected = "no such storage")]
 fn set_nonexistent_storage_clsid() {
     let cursor = Cursor::new(Vec::new());
     let mut comp = CompoundFile::create(cursor).expect("create");
@@ -273,7 +273,7 @@ fn set_nonexistent_storage_clsid() {
 }
 
 #[test]
-#[should_panic(expected = "Not a storage")]
+#[should_panic(expected = "not a storage")]
 fn set_storage_clsid_for_stream() {
     let cursor = Cursor::new(Vec::new());
     let mut comp = CompoundFile::create(cursor).expect("create");
@@ -304,7 +304,7 @@ fn state_bits() {
 }
 
 #[test]
-#[should_panic(expected = "No such object")]
+#[should_panic(expected = "no such object")]
 fn set_nonexistent_state_bits() {
     let cursor = Cursor::new(Vec::new());
     let mut comp = CompoundFile::create(cursor).expect("create");
@@ -315,7 +315,7 @@ fn set_nonexistent_state_bits() {
 // Tests for creating storages:
 
 #[test]
-#[should_panic(expected = "Cannot create storage at \\\"/foobar\\\" \
+#[should_panic(expected = "cannot create storage at \\\"/foobar\\\" \
                            because a stream already exists there")]
 fn create_storage_where_stream_exists() {
     let cursor = Cursor::new(Vec::new());
@@ -326,7 +326,7 @@ fn create_storage_where_stream_exists() {
 }
 
 #[test]
-#[should_panic(expected = "Cannot create storage at \\\"/foobar\\\" \
+#[should_panic(expected = "cannot create storage at \\\"/foobar\\\" \
                            because a storage already exists there")]
 fn create_storage_where_storage_exists() {
     let cursor = Cursor::new(Vec::new());
@@ -336,7 +336,7 @@ fn create_storage_where_storage_exists() {
 }
 
 #[test]
-#[should_panic(expected = "Cannot create storage at \\\"/\\\" because a \
+#[should_panic(expected = "cannot create storage at \\\"/\\\" because a \
                            storage already exists there")]
 fn create_root_storage() {
     let cursor = Cursor::new(Vec::new());
@@ -359,7 +359,7 @@ fn create_storages_all() {
 }
 
 #[test]
-#[should_panic(expected = "Cannot create storage")]
+#[should_panic(expected = "cannot create storage")]
 fn create_storage_all_with_stream_in_the_way() {
     let cursor = Cursor::new(Vec::new());
     let mut comp = CompoundFile::create(cursor).expect("create");
@@ -391,7 +391,7 @@ fn remove_storages() {
 }
 
 #[test]
-#[should_panic(expected = "No such storage: \\\"/foo\\\"")]
+#[should_panic(expected = "no such storage: \\\"/foo\\\"")]
 fn remove_nonexistent_storage() {
     let cursor = Cursor::new(Vec::new());
     let mut comp = CompoundFile::create(cursor).expect("create");
@@ -399,7 +399,7 @@ fn remove_nonexistent_storage() {
 }
 
 #[test]
-#[should_panic(expected = "Cannot remove the root storage object")]
+#[should_panic(expected = "cannot remove the root storage object")]
 fn remove_root_storage() {
     let cursor = Cursor::new(Vec::new());
     let mut comp = CompoundFile::create(cursor).expect("create");
@@ -407,7 +407,7 @@ fn remove_root_storage() {
 }
 
 #[test]
-#[should_panic(expected = "Not a storage: \\\"/foo\\\"")]
+#[should_panic(expected = "not a storage: \\\"/foo\\\"")]
 fn remove_storage_on_stream() {
     let cursor = Cursor::new(Vec::new());
     let mut comp = CompoundFile::create(cursor).expect("create");
@@ -416,7 +416,7 @@ fn remove_storage_on_stream() {
 }
 
 #[test]
-#[should_panic(expected = "Storage is not empty: \\\"/foo\\\"")]
+#[should_panic(expected = "storage is not empty: \\\"/foo\\\"")]
 fn remove_non_empty_storage() {
     let cursor = Cursor::new(Vec::new());
     let mut comp = CompoundFile::create(cursor).expect("create");
@@ -555,7 +555,7 @@ fn create_stream_where_stream_exists() {
 }
 
 #[test]
-#[should_panic(expected = "Cannot create stream at \\\"/foobar\\\" \
+#[should_panic(expected = "cannot create stream at \\\"/foobar\\\" \
                            because a storage already exists there")]
 fn create_stream_where_storage_exists() {
     let cursor = Cursor::new(Vec::new());
@@ -565,7 +565,7 @@ fn create_stream_where_storage_exists() {
 }
 
 #[test]
-#[should_panic(expected = "Cannot create new stream at \\\"/foobar\\\" \
+#[should_panic(expected = "cannot create new stream at \\\"/foobar\\\" \
                            because a stream already exists there")]
 fn create_new_stream_where_stream_exists() {
     let cursor = Cursor::new(Vec::new());
@@ -576,7 +576,7 @@ fn create_new_stream_where_stream_exists() {
 }
 
 #[test]
-#[should_panic(expected = "Cannot create stream at \\\"/foobar\\\" \
+#[should_panic(expected = "cannot create stream at \\\"/foobar\\\" \
                            because a storage already exists there")]
 fn create_new_stream_where_storage_exists() {
     let cursor = Cursor::new(Vec::new());
@@ -614,7 +614,7 @@ fn remove_small_stream() {
 }
 
 #[test]
-#[should_panic(expected = "No such stream: \\\"/foo\\\"")]
+#[should_panic(expected = "no such stream: \\\"/foo\\\"")]
 fn remove_nonexistent_stream() {
     let cursor = Cursor::new(Vec::new());
     let mut comp = CompoundFile::create(cursor).expect("create");
@@ -622,7 +622,7 @@ fn remove_nonexistent_stream() {
 }
 
 #[test]
-#[should_panic(expected = "Not a stream: \\\"/foo\\\"")]
+#[should_panic(expected = "not a stream: \\\"/foo\\\"")]
 fn remove_stream_on_storage() {
     let cursor = Cursor::new(Vec::new());
     let mut comp = CompoundFile::create(cursor).expect("create");
@@ -797,7 +797,7 @@ fn cannot_create_entries_inside_a_stream() {
     comp.create_stream("/a").unwrap().write_all(b"data").unwrap();
     let err = comp.create_stream("/A/child").unwrap_err();
     assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
-    assert_eq!(err.to_string(), "Parent \"/A\" is a stream, not a storage");
+    assert_eq!(err.to_string(), "parent \"/A\" is a stream, not a storage");
     let err = comp.create_storage("/a/child").unwrap_err();
     assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
     let cursor = comp.into_inner();

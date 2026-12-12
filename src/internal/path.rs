@@ -78,14 +78,14 @@ pub fn validate_name(name: &str) -> io::Result<Vec<u16>> {
         name.encode_utf16().take(MAX_NAME_LEN + 1).collect();
     if name_utf16.len() > MAX_NAME_LEN {
         invalid_input!(
-            "Object name cannot be more than {} UTF-16 code units (was {})",
+            "object name cannot be more than {} UTF-16 code units (was {})",
             MAX_NAME_LEN,
             name.encode_utf16().count()
         );
     }
     for &chr in &['/', '\\', ':', '!'] {
         if name.contains(chr) {
-            invalid_input!("Object name cannot contain {} character", chr);
+            invalid_input!("object name cannot contain {} character", chr);
         }
     }
     Ok(name_utf16)
@@ -100,18 +100,18 @@ pub fn name_chain_from_path(path: &Path) -> io::Result<Vec<&str>> {
     for component in path.components() {
         match component {
             Component::Prefix(_) => {
-                invalid_input!("Invalid path (must not have prefix)");
+                invalid_input!("invalid path (must not have prefix)");
             }
             Component::RootDir => names.clear(),
             Component::CurDir => {}
             Component::ParentDir => {
                 if names.pop().is_none() {
-                    invalid_input!("Invalid path (must be within root)");
+                    invalid_input!("invalid path (must be within root)");
                 }
             }
             Component::Normal(osstr) => match osstr.to_str() {
                 Some(name) => names.push(name),
-                None => invalid_input!("Non UTF-8 path"),
+                None => invalid_input!("non UTF-8 path"),
             },
         }
     }
@@ -206,7 +206,7 @@ mod tests {
 
     #[test]
     #[should_panic(
-        expected = "Object name cannot be more than 31 UTF-16 code units \
+        expected = "object name cannot be more than 31 UTF-16 code units \
                     (was 35)"
     )]
     fn long_name_is_invalid() {
@@ -214,7 +214,7 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "Object name cannot contain / character")]
+    #[should_panic(expected = "object name cannot contain / character")]
     fn name_with_slash_is_invalid() {
         validate_name("foo/bar").unwrap();
     }
@@ -244,7 +244,7 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "Invalid path (must be within root)")]
+    #[should_panic(expected = "invalid path (must be within root)")]
     fn parent_of_root_is_invalid() {
         name_chain_from_path(Path::new("foo/../../baz")).unwrap();
     }

@@ -12,9 +12,9 @@ use crate::WriteLeNumber;
 //===========================================================================//
 
 macro_rules! malformed {
-    ($e:expr) => { invalid_data!("Malformed MiniFAT ({})", $e) };
+    ($e:expr) => { invalid_data!("malformed MiniFAT ({})", $e) };
     ($fmt:expr, $($arg:tt)+) => {
-        invalid_data!("Malformed MiniFAT ({})", format!($fmt, $($arg)+))
+        invalid_data!("malformed MiniFAT ({})", format!($fmt, $($arg)+))
     };
 }
 
@@ -89,7 +89,7 @@ impl<F> MiniAllocator<F> {
         let index = sector_id as usize;
         if index >= self.minifat.len() {
             invalid_data!(
-                "Found reference to mini sector {}, but MiniFAT has only {} \
+                "found reference to mini sector {}, but MiniFAT has only {} \
                  entries",
                 index,
                 self.minifat.len()
@@ -342,7 +342,7 @@ impl<F> MiniAllocator<F> {
                         && dir_entry.stream_len > chain_len
                     {
                         invalid_data!(
-                            "Stream {:?} is {} bytes long, but its sector \
+                            "stream {:?} is {} bytes long, but its sector \
                              chain holds only {} bytes",
                             dir_entry.name,
                             dir_entry.stream_len,
@@ -359,7 +359,7 @@ impl<F> MiniAllocator<F> {
                     // here, so that a file it accepts reads in full.
                     if validation.is_strict() {
                         invalid_data!(
-                            "Stream {:?} has a broken sector chain ({})",
+                            "stream {:?} has a broken sector chain ({})",
                             dir_entry.name,
                             error
                         );
@@ -370,7 +370,7 @@ impl<F> MiniAllocator<F> {
             if let Some((sector_id, other_stream_id)) = shared {
                 if validation.is_strict() {
                     invalid_data!(
-                        "Stream {:?} uses {} {}, which is already in use",
+                        "stream {:?} uses {} {}, which is already in use",
                         dir_entry.name,
                         if is_mini { "mini sector" } else { "sector" },
                         sector_id
@@ -396,13 +396,13 @@ impl<F> MiniAllocator<F> {
                 if validation.is_strict() {
                     if stream_id == consts::NO_STREAM {
                         invalid_data!(
-                            "The directory, MiniFAT or mini stream uses the \
+                            "the directory, MiniFAT or mini stream uses the \
                              range lock sector {}",
                             sector_id
                         );
                     }
                     invalid_data!(
-                        "Stream {:?} uses the range lock sector {}",
+                        "stream {:?} uses the range lock sector {}",
                         self.directory.dir_entry(stream_id).name,
                         sector_id
                     );
@@ -418,7 +418,7 @@ impl<F> MiniAllocator<F> {
     pub fn check_mini_stream_not_shared(&self) -> io::Result<()> {
         if let Some(overlap) = &self.mini_stream_overlap {
             invalid_data!(
-                "Cannot change streams shorter than {} bytes, because {}",
+                "cannot change streams shorter than {} bytes, because {}",
                 consts::MINI_STREAM_CUTOFF,
                 overlap
             );
@@ -431,7 +431,7 @@ impl<F> MiniAllocator<F> {
     pub fn check_not_shared(&self, stream_id: u32) -> io::Result<()> {
         if self.shared_streams.contains(&stream_id) {
             invalid_data!(
-                "Cannot change or remove stream {:?}, because it uses \
+                "cannot change or remove stream {:?}, because it uses \
                  sectors that are also in use elsewhere in the file",
                 self.dir_entry(stream_id).name
             );
@@ -1056,7 +1056,7 @@ mod tests {
 
     #[test]
     #[should_panic(
-        expected = "Malformed MiniFAT (MiniFAT has 3 entries, but root stream \
+        expected = "malformed MiniFAT (MiniFAT has 3 entries, but root stream \
                     has only 2 mini sectors)"
     )]
     fn root_stream_too_short() {
@@ -1071,7 +1071,7 @@ mod tests {
 
     #[test]
     #[should_panic(
-        expected = "Malformed MiniFAT (MiniFAT has 2 entries, but mini sector \
+        expected = "malformed MiniFAT (MiniFAT has 2 entries, but mini sector \
                     1 points to 3)"
     )]
     fn pointee_out_of_range() {
@@ -1101,7 +1101,7 @@ mod tests {
 
     #[test]
     #[should_panic(
-        expected = "Malformed MiniFAT (mini sector 1 pointed to twice)"
+        expected = "malformed MiniFAT (mini sector 1 pointed to twice)"
     )]
     fn double_pointee() {
         let minifat = vec![1, 2, 1];

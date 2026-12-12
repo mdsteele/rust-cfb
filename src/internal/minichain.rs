@@ -23,7 +23,7 @@ impl<'a, F> MiniChain<'a, F> {
                 minialloc.next_mini_sector(current_sector_id)?;
             if current_sector_id == first_sector_id {
                 invalid_data!(
-                    "Minichain contained duplicate sector id {}",
+                    "minichain contained duplicate sector id {}",
                     current_sector_id
                 );
             }
@@ -134,7 +134,7 @@ impl<'a, F> Seek for MiniChain<'a, F> {
         };
         if new_offset < 0 || (new_offset as u64) > length {
             invalid_input!(
-                "Cannot seek to {}, chain length is {} bytes",
+                "cannot seek to {}, chain length is {} bytes",
                 new_offset,
                 length
             );

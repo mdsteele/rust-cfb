@@ -119,7 +119,7 @@ fn a_file_grows_up_to_the_limit() {
     assert_eq!(
         error.to_string(),
         format!(
-            "The compound file is too large: a version 3 file can be at most \
+            "the compound file is too large: a version 3 file can be at most \
              {} bytes long, and this change would make it {} bytes long",
             LIMIT,
             LIMIT + 1024
@@ -143,7 +143,7 @@ fn a_write_past_the_limit_changes_nothing() {
     let mut stream = comp.open_stream("Big").unwrap();
     stream.seek(SeekFrom::End(0)).unwrap();
     let error = stream.write_all(&vec![0x55; 64 << 20]).unwrap_err();
-    assert!(error.to_string().starts_with("The compound file is too large"));
+    assert!(error.to_string().starts_with("the compound file is too large"));
     stream.flush().unwrap();
     drop(stream);
     comp.flush().unwrap();
@@ -184,7 +184,7 @@ fn strict_rejects_a_version_3_file_over_2_gb() {
     let error = CompoundFile::open_strict(file).unwrap_err();
     assert_eq!(
         error.to_string(),
-        "Version 3 file is 2147484160 bytes long, but a version 3 file can \
+        "version 3 file is 2147484160 bytes long, but a version 3 file can \
          be at most 2 GB (2147483648 bytes)"
     );
 }

@@ -57,7 +57,7 @@ impl Header {
         reader.read_exact(&mut magic)?;
         if magic != consts::MAGIC_NUMBER {
             invalid_data!(
-                "Invalid CFB file (wrong magic number): {:x?}",
+                "invalid CFB file (wrong magic number): {:x?}",
                 magic
             );
         }
@@ -71,7 +71,7 @@ impl Header {
         let byte_order_mark = reader.read_le_u16()?;
         if byte_order_mark != consts::BYTE_ORDER_MARK {
             invalid_data!(
-                "Invalid CFB byte order mark (expected 0x{:04X}, found \
+                "invalid CFB byte order mark (expected 0x{:04X}, found \
                  0x{:04X})",
                 consts::BYTE_ORDER_MARK,
                 byte_order_mark
@@ -91,7 +91,7 @@ impl Header {
         let sector_shift = reader.read_le_u16()?;
         if sector_shift != version.sector_shift() {
             invalid_data!(
-                "Incorrect sector shift for CFB version {} (expected {}, \
+                "incorrect sector shift for CFB version {} (expected {}, \
                  found {})",
                 version.number(),
                 version.sector_shift(),
@@ -102,7 +102,7 @@ impl Header {
         let mini_sector_shift = reader.read_le_u16()?;
         if mini_sector_shift != consts::MINI_SECTOR_SHIFT {
             invalid_data!(
-                "Incorrect mini sector shift (expected {}, found {})",
+                "incorrect mini sector shift (expected {}, found {})",
                 consts::MINI_SECTOR_SHIFT,
                 mini_sector_shift
             );
@@ -119,7 +119,7 @@ impl Header {
         if version == Version::V3 && num_dir_sectors != 0 {
             if validation.is_strict() {
                 invalid_data!(
-                    "Invalid number of directory sectors field (must be zero \
+                    "invalid number of directory sectors field (must be zero \
                      for CFB version 3, found {})",
                     num_dir_sectors
                 );
@@ -134,7 +134,7 @@ impl Header {
         let mini_stream_cutoff = reader.read_le_u32()?;
         if mini_stream_cutoff != consts::MINI_STREAM_CUTOFF {
             invalid_data!(
-                "Incorrect mini stream cutoff (expected {}, found {})",
+                "incorrect mini stream cutoff (expected {}, found {})",
                 consts::MINI_STREAM_CUTOFF,
                 mini_stream_cutoff
             );
@@ -158,7 +158,7 @@ impl Header {
                 break;
             } else if next > consts::MAX_REGULAR_SECTOR {
                 invalid_data!(
-                    "Initial DIFAT array refers to invalid sector index \
+                    "initial DIFAT array refers to invalid sector index \
                      0x{:08X}",
                     next
                 );
@@ -260,7 +260,7 @@ mod tests {
 
     #[test]
     #[should_panic(
-        expected = "Invalid CFB file (wrong magic number): [d0, cf, ff, e0, a1, b1, 1a, e1]"
+        expected = "invalid CFB file (wrong magic number): [d0, cf, ff, e0, a1, b1, 1a, e1]"
     )]
     fn invalid_magic_number() {
         let mut data = make_valid_header_data();
@@ -278,7 +278,7 @@ mod tests {
 
     #[test]
     #[should_panic(
-        expected = "Invalid CFB byte order mark (expected 0xFFFE, found \
+        expected = "invalid CFB byte order mark (expected 0xFFFE, found \
                     0x07FE)"
     )]
     fn invalid_byte_order_mark() {
@@ -289,7 +289,7 @@ mod tests {
 
     #[test]
     #[should_panic(
-        expected = "Incorrect sector shift for CFB version 3 (expected 9, \
+        expected = "incorrect sector shift for CFB version 3 (expected 9, \
                     found 12)"
     )]
     fn invalid_sector_shift() {
@@ -300,7 +300,7 @@ mod tests {
 
     #[test]
     #[should_panic(
-        expected = "Incorrect mini sector shift (expected 6, found 7)"
+        expected = "incorrect mini sector shift (expected 6, found 7)"
     )]
     fn invalid_mini_sector_shift() {
         let mut data = make_valid_header_data();
@@ -310,7 +310,7 @@ mod tests {
 
     #[test]
     #[should_panic(
-        expected = "Invalid number of directory sectors field (must be zero \
+        expected = "invalid number of directory sectors field (must be zero \
                     for CFB version 3, found 37)"
     )]
     fn v3_non_zero_dir_sectors_strict() {
@@ -332,7 +332,7 @@ mod tests {
 
     #[test]
     #[should_panic(
-        expected = "Incorrect mini stream cutoff (expected 4096, found 2048)"
+        expected = "incorrect mini stream cutoff (expected 4096, found 2048)"
     )]
     fn invalid_mini_stream_cutoff() {
         let mut data = make_valid_header_data();
@@ -342,7 +342,7 @@ mod tests {
 
     #[test]
     #[should_panic(
-        expected = "Initial DIFAT array refers to invalid sector index \
+        expected = "initial DIFAT array refers to invalid sector index \
                     0xFFFFFFFB"
     )]
     fn invalid_difat_array() {
