@@ -12,6 +12,11 @@ pub const BYTE_ORDER_MARK: u16 = 0xfffe;
 pub const MINI_SECTOR_SHIFT: u16 = 6; // 64-byte mini sectors
 pub const MINI_SECTOR_LEN: usize = 1 << (MINI_SECTOR_SHIFT as usize);
 pub const MINI_STREAM_CUTOFF: u32 = 4096;
+/// The longest a version 3 (512-byte sector) file can grow.  MS-CFB section
+/// 2.9 limits these files to 2 GB; Windows stops them earlier, with their
+/// last sector starting 64 KiB before 2 GB, well clear of the range lock
+/// sector (section 2.8).
+pub const MAX_V3_FILE_LEN: u64 = 0x7fff_0200;
 
 // Constants for FAT entries:
 pub const MAX_REGULAR_SECTOR: u32 = 0xfffffffa;
