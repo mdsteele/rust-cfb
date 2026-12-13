@@ -402,3 +402,40 @@ fn minifat_entries_past_the_end_of_the_mini_stream() {
     assert_eq!(read(&mut comp, "A"), vec![0xaa; 256]);
     assert_eq!(read_u32(&bytes, minifat_offset(&bytes, 12)), FREE_SECTOR);
 }
+
+/// A small stream reads in full if its chain is only damaged past the mini
+/// sectors that hold its data; changing the stream is refused.
+#[test]
+fn minifat_chain_damaged_past_the_stream() {
+    const DIFAT_SECTOR: u32 = 0xffff_fffc;
+    let intact = create(&[("A", 0xaa, 384)]);
+    let start = start_sector(&intact, "A");
+    let dir = sector_offset(&intact, read_u32(&intact, 48));
+    // The fourth of the 6 mini sectors breaks the chain, or loops back.
+    for (next, read_error, change_error) in [
+        (DIFAT_SECTOR, "is invalid", "is invalid"),
+        (start, "duplicate sector id", "also in use elsewhere"),
+    ] {
+        let mut bytes = intact.clone();
+        let offset = minifat_offset(&bytes, start + 3);
+        write_u32(&mut bytes, offset, next);
+
+        let open = |len: u32| {
+            let mut bytes = bytes.clone();
+            write_u32(&mut bytes, dir + 128 + 120, len);
+            CompoundFile::open(Cursor::new(bytes)).unwrap()
+        };
+        assert_eq!(read(&mut open(100), "A"), vec![0xaa; 100]);
+
+        let mut comp = open(100);
+        let mut stream = comp.open_stream("A").unwrap();
+        let error = stream.set_len(50).unwrap_err().to_string();
+        assert!(error.contains(change_error), "{}", error);
+
+        // The fourth mini sector holds part of a 250 byte stream.
+        let mut comp = open(250);
+        let mut stream = comp.open_stream("A").unwrap();
+        let error = stream.read_to_end(&mut Vec::new()).unwrap_err();
+        assert!(error.to_string().contains(read_error), "{}", error);
+    }
+}

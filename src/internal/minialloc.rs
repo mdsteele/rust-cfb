@@ -140,6 +140,23 @@ impl<F> MiniAllocator<F> {
         MiniChain::new(self, start_sector_id)
     }
 
+    /// Opens the mini chain for reading the first `len` bytes, without
+    /// walking what comes after them: a malformed file can put a chain of any
+    /// length behind each of its small streams.
+    pub fn open_mini_chain_for_read(
+        &mut self,
+        start_sector_id: u32,
+        len: u64,
+    ) -> io::Result<MiniChain<'_, F>> {
+        debug_assert!(len < consts::MINI_STREAM_CUTOFF as u64);
+        let max_sectors = len.div_ceil(consts::MINI_SECTOR_LEN as u64);
+        MiniChain::with_max_sectors(
+            self,
+            start_sector_id,
+            max_sectors as usize,
+        )
+    }
+
     pub fn root_dir_entry(&self) -> &DirEntry {
         self.directory.root_dir_entry()
     }
@@ -1032,6 +1049,21 @@ mod tests {
         assert_eq!(mini_chain(&minialloc, 0), (0..=15).collect::<Vec<u32>>());
         assert_eq!(minifat_on_disk(&mut minialloc), minialloc.minifat);
         assert_eq!(minialloc.root_dir_entry().stream_len, 16 * 64);
+    }
+
+    #[test]
+    fn opening_a_mini_chain_for_read_stops_at_the_length() {
+        let mut minialloc = make_minialloc(vec![consts::END_OF_CHAIN]);
+        let start = minialloc
+            .extend_mini_chain_by(consts::END_OF_CHAIN, 300)
+            .unwrap()[0];
+        for (len, sectors) in [(0, 0), (1, 1), (64, 1), (65, 2), (4095, 64)] {
+            let chain =
+                minialloc.open_mini_chain_for_read(start, len).unwrap();
+            assert_eq!(chain.len(), sectors * 64, "{} bytes", len);
+        }
+        let chain = minialloc.open_mini_chain(start).unwrap();
+        assert_eq!(chain.len(), 300 * 64);
     }
 
     #[test]
