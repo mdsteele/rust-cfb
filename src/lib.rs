@@ -1086,24 +1086,37 @@ impl<F: Read + Write + Seek> CompoundFile<F> {
     }
 
     fn remove_storage_all_with_path(&mut self, path: &Path) -> io::Result<()> {
-        let mut stack = self.walk_storage(path)?.collect::<Vec<Entry>>();
+        let mut names = internal::path::name_chain_from_path(path)?;
+        let stream_id = match self.stream_id_for_name_chain(&names) {
+            Some(stream_id) => stream_id,
+            None => not_found!(
+                "no such object: {:?}",
+                internal::path::path_from_name_chain(&names)
+            ),
+        };
+        names.pop();
+        let parent_id = self.stream_id_for_name_chain(&names).unwrap();
         // Put every sibling tree below `path` in order first, so that a
         // storage that can't be changed stops this before anything is
-        // removed.
-        for entry in &stack {
-            if entry.is_stream() {
-                continue;
-            }
-            let names = internal::path::name_chain_from_path(entry.path())?;
-            if let Some(stream_id) = self.stream_id_for_name_chain(&names) {
-                self.minialloc_mut().repair_sibling_tree(stream_id)?;
-            }
+        // removed.  This goes by stream ID rather than by path: the paths of
+        // deeply nested storages add up to far more than the file's size.
+        let subtree = self.minialloc().subtree(parent_id, stream_id);
+        for (_, stream_id) in subtree {
+            self.minialloc_mut().repair_sibling_tree(stream_id)?;
         }
-        while let Some(entry) = stack.pop() {
-            if entry.is_stream() {
-                self.remove_stream_with_path(entry.path())?;
-            } else if !entry.is_root() {
-                self.remove_storage_with_path(entry.path())?;
+        // Removing an entry can move one of its siblings to another stream
+        // ID, but only if it has siblings on both sides.  Going backwards
+        // always removes the last entry left in a storage, so the IDs stay
+        // valid.
+        let mut subtree = self.minialloc().subtree(parent_id, stream_id);
+        while let Some((parent_id, stream_id)) = subtree.pop() {
+            let obj_type = self.minialloc().dir_entry(stream_id).obj_type;
+            if obj_type == ObjType::Stream {
+                self.remove_stream_with_id(parent_id, stream_id)?;
+            } else if obj_type != ObjType::Root {
+                let mut minialloc = self.minialloc_mut();
+                let name = minialloc.dir_entry(stream_id).name.clone();
+                minialloc.remove_dir_entry(parent_id, &name)?;
             }
         }
         Ok(())
@@ -1223,32 +1236,37 @@ impl<F: Read + Write + Seek> CompoundFile<F> {
             Some(parent_id) => parent_id,
             None => not_found!("no such stream: {:?}", path),
         };
-        let (start_sector_id, is_in_mini_stream) = {
-            let minialloc = self.minialloc();
-            let dir_entry = minialloc.dir_entry(stream_id);
-            if dir_entry.obj_type != ObjType::Stream {
-                invalid_input!("not a stream: {:?}", path);
-            }
-            debug_assert_eq!(dir_entry.child, consts::NO_STREAM);
-            (
-                dir_entry.start_sector,
-                dir_entry.stream_len < consts::MINI_STREAM_CUTOFF as u64,
-            )
-        };
-        self.minialloc().check_not_shared(stream_id)?;
-        debug_assert!(!names.is_empty());
-        let name = names.pop().unwrap();
+        if self.minialloc().dir_entry(stream_id).obj_type != ObjType::Stream {
+            invalid_input!("not a stream: {:?}", path);
+        }
+        names.pop();
         let parent_id = self.stream_id_for_name_chain(&names).unwrap();
+        self.remove_stream_with_id(parent_id, stream_id)
+    }
+
+    fn remove_stream_with_id(
+        &mut self,
+        parent_id: u32,
+        stream_id: u32,
+    ) -> io::Result<()> {
+        let mut minialloc = self.minialloc_mut();
+        minialloc.check_not_shared(stream_id)?;
+        let dir_entry = minialloc.dir_entry(stream_id);
+        debug_assert_eq!(dir_entry.obj_type, ObjType::Stream);
+        debug_assert_eq!(dir_entry.child, consts::NO_STREAM);
+        let name = dir_entry.name.clone();
+        let start_sector_id = dir_entry.start_sector;
+        let is_in_mini_stream =
+            dir_entry.stream_len < consts::MINI_STREAM_CUTOFF as u64;
         // Removing the entry can fail when its storage's sibling tree can't
         // be put in order; find that out before the sectors are freed.
-        self.minialloc_mut().repair_sibling_tree(parent_id)?;
+        minialloc.repair_sibling_tree(parent_id)?;
         if is_in_mini_stream {
-            self.minialloc_mut().free_mini_chain(start_sector_id)?;
+            minialloc.free_mini_chain(start_sector_id)?;
         } else {
-            self.minialloc_mut().free_chain(start_sector_id)?;
+            minialloc.free_chain(start_sector_id)?;
         }
-        self.minialloc_mut().remove_dir_entry(parent_id, name)?;
-        Ok(())
+        minialloc.remove_dir_entry(parent_id, &name)
     }
 
     /// Sets the user-defined bitflags for the object at the provided path.
