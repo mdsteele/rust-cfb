@@ -135,6 +135,52 @@ fn a_mini_stream_longer_than_its_chain() {
     );
 }
 
+/// Checks that Strict rejects the file with `expected`, and that Permissive
+/// reads `name` up to its length of `len` bytes.
+fn check_long_chain(bytes: Vec<u8>, name: &str, len: usize, expected: &str) {
+    let error =
+        CompoundFile::open_strict(Cursor::new(bytes.clone())).unwrap_err();
+    assert_eq!(error.to_string(), expected);
+
+    let mut comp = CompoundFile::open(Cursor::new(bytes)).unwrap();
+    let mut data = Vec::new();
+    comp.open_stream(name).unwrap().read_to_end(&mut data).unwrap();
+    assert_eq!(data, vec![0xab; len]);
+}
+
+#[test]
+fn a_stream_shorter_than_its_chain() {
+    let mut bytes = file_with_streams();
+    let big = dir_entry(&bytes, 1);
+    // One byte into the last of its 10 sectors, all of them are needed.
+    set_u32(&mut bytes, big + 120, 4609);
+    CompoundFile::open_strict(Cursor::new(bytes.clone())).unwrap();
+    set_u32(&mut bytes, big + 120, 4608);
+    check_long_chain(
+        bytes,
+        "/big",
+        4608,
+        "stream \"big\" is 4608 bytes long, but its sector chain is longer \
+         than needed (5120 bytes)",
+    );
+}
+
+#[test]
+fn a_mini_stream_shorter_than_its_chain() {
+    let mut bytes = file_with_streams();
+    let small = dir_entry(&bytes, 2);
+    set_u32(&mut bytes, small + 120, 65);
+    CompoundFile::open_strict(Cursor::new(bytes.clone())).unwrap();
+    set_u32(&mut bytes, small + 120, 64);
+    check_long_chain(
+        bytes,
+        "/small",
+        64,
+        "stream \"small\" is 64 bytes long, but its sector chain is longer \
+         than needed (128 bytes)",
+    );
+}
+
 #[test]
 fn an_empty_stream_with_any_start_sector() {
     // The spec gives an empty stream's start sector no meaning, so Strict

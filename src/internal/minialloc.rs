@@ -349,6 +349,19 @@ impl<F> MiniAllocator<F> {
                             chain_len
                         );
                     }
+                    // Reading the stream never reaches the rest.
+                    if validation.is_strict()
+                        && num_sectors
+                            > dir_entry.stream_len.div_ceil(sector_len)
+                    {
+                        invalid_data!(
+                            "stream {:?} is {} bytes long, but its sector \
+                             chain is longer than needed ({} bytes)",
+                            dir_entry.name,
+                            dir_entry.stream_len,
+                            chain_len
+                        );
+                    }
                     None
                 }
                 ChainWalk::Shared(sector_id, other_stream_id) => {
