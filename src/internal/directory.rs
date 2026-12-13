@@ -6,6 +6,7 @@ use crate::WriteLeNumber;
 use fnv::{FnvHashMap, FnvHashSet};
 use std::cmp::Ordering;
 use std::io::{self, Seek, Write};
+use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
 
 //===========================================================================//
 
@@ -27,6 +28,12 @@ enum Link {
 }
 
 //===========================================================================//
+
+/// Returns a number no earlier call in this process returned.
+fn next_generation() -> usize {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    NEXT.fetch_add(1, AtomicOrdering::Relaxed)
+}
 
 /// A wrapper around the sector allocator that additionally provides management
 /// of the CFB directory chain.
@@ -52,6 +59,8 @@ pub struct Directory<F> {
     /// mind; inserting or removing walks the tree as a search tree, so
     /// `repair_sibling_tree` rebuilds it first.
     misordered: FnvHashSet<u32>,
+    /// See `generation()`.
+    generation: usize,
 }
 
 impl<F> Directory<F> {
@@ -68,6 +77,7 @@ impl<F> Directory<F> {
             free_entries: Vec::new(),
             name_index: FnvHashMap::default(),
             misordered: FnvHashSet::default(),
+            generation: next_generation(),
         };
         directory.drop_root_siblings(validation)?;
         directory.misordered = directory.validate(validation)?;
@@ -135,6 +145,13 @@ impl<F> Directory<F> {
             }
         }
         self.name_index = index;
+    }
+
+    /// Changes whenever a stream ID may come to stand for another object, and
+    /// is never the same for two directories: a stream ID stays valid for as
+    /// long as this stays the same.
+    pub fn generation(&self) -> usize {
+        self.generation
     }
 
     pub fn version(&self) -> Version {
@@ -857,6 +874,7 @@ impl<F: Write + Seek> Directory<F> {
             }
         }
         debug_assert_eq!(self.dir_entry(stream_id).child, consts::NO_STREAM);
+        self.generation = next_generation();
         self.name_index.remove(&(parent_id, internal::path::name_key(name)));
 
         // Restructure the tree.

@@ -1,5 +1,7 @@
+use crate::internal::path::name_chain_from_path;
 use crate::internal::{consts, DirEntry, MiniAllocator, ObjType, Timestamp};
 use std::fmt;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock, RwLock};
 use uuid::Uuid;
@@ -22,18 +24,56 @@ pub struct Entry {
     creation_time: Timestamp,
     modified_time: Timestamp,
     stream_len: u64,
+    id: EntryId,
+}
+
+/// Where an entry was found.  The stream IDs are only valid while the
+/// directory's generation is still the same.
+#[derive(Clone, Copy)]
+pub struct EntryId {
+    pub generation: usize,
+    pub parent_id: u32,
+    pub stream_id: u32,
 }
 
 impl Entry {
-    pub(crate) fn new(dir_entry: &DirEntry, path: PathBuf) -> Entry {
-        let mut entry = Entry::new_in_storage(dir_entry, None);
+    pub(crate) fn new(
+        dir_entry: &DirEntry,
+        path: PathBuf,
+        id: EntryId,
+    ) -> Entry {
+        let mut entry = Entry::new_in_storage(dir_entry, None, id);
         entry.path = OnceLock::from(path);
         entry
+    }
+
+    /// An entry for what is directly inside the storage `parent`.
+    pub(crate) fn new_child(
+        dir_entry: &DirEntry,
+        parent: &Entry,
+        id: EntryId,
+    ) -> Entry {
+        let prefix = Arc::new(PathPrefix {
+            parent: parent.parent.clone(),
+            base: match parent.parent {
+                Some(_) => PathBuf::new(),
+                None => parent.path().to_path_buf(),
+            },
+            stream_id: id.parent_id,
+            name: match parent.parent {
+                Some(_) if parent.obj_type != ObjType::Root => {
+                    Some(parent.name.clone())
+                }
+                _ => None,
+            },
+        });
+        Entry::new_in_storage(dir_entry, Some(prefix), id)
     }
 
     fn new_in_storage(
         dir_entry: &DirEntry,
         parent: Option<Arc<PathPrefix>>,
+        id: EntryId,
     ) -> Entry {
         Entry {
             name: dir_entry.name.clone(),
@@ -45,10 +85,44 @@ impl Entry {
             creation_time: dir_entry.creation_time,
             modified_time: dir_entry.modified_time,
             stream_len: dir_entry.stream_len,
+            id,
         }
     }
 
+    pub(crate) fn id(&self) -> EntryId {
+        self.id
+    }
+
+    /// The names leading from the root to this entry, exactly as stored.
+    pub(crate) fn name_chain(&self) -> io::Result<Vec<&str>> {
+        let Some(parent) = self.parent.as_ref() else {
+            // This entry was looked up by path, so the path leads to it.
+            return name_chain_from_path(self.path());
+        };
+        let mut names = Vec::new();
+        if self.obj_type != ObjType::Root {
+            names.push(self.name.as_str());
+        }
+        let mut prefix = parent;
+        loop {
+            names.extend(prefix.name.as_deref());
+            match prefix.parent.as_ref() {
+                Some(parent) => prefix = parent,
+                None => break,
+            }
+        }
+        let mut chain = name_chain_from_path(&prefix.base)?;
+        chain.extend(names.into_iter().rev());
+        Ok(chain)
+    }
+
     /// Returns the name of the object that this entry represents.
+    ///
+    /// The name comes from the file as it is.  It never contains `/`, `\`,
+    /// `:` or `!`, but it can be `.`, `..` or empty, or hold control
+    /// characters, so it is not safe to use as a file name: joining `..` to a
+    /// directory leads out of that directory.  Check the name first, for
+    /// example when extracting streams to files.
     pub fn name(&self) -> &str {
         &self.name
     }
@@ -60,6 +134,16 @@ impl Entry {
     /// file can add up to thousands of times its size.  For a file that isn't
     /// trusted, handle entries one at a time rather than collecting them or
     /// their paths.
+    ///
+    /// The [names](Entry::name) in it can be `.`, `..` or empty, which mean
+    /// something else in a path:
+    ///
+    /// - The path can lead to another object, or to none.  Use
+    ///   [`CompoundFile::open_entry`](crate::CompoundFile::open_entry) and
+    ///   [`CompoundFile::remove_entry`](crate::CompoundFile::remove_entry) to
+    ///   always reach this one.
+    /// - It is not safe to build the path of a file on disk from it, as that
+    ///   can lead out of the intended directory.
     pub fn path(&self) -> &Path {
         self.path.get_or_init(|| {
             let parent = self.parent.as_ref().expect("entry without path");
@@ -147,14 +231,21 @@ pub(crate) struct PathPrefix {
     parent: Option<Arc<PathPrefix>>,
     /// The path that iteration started from, for the outermost prefix.
     base: PathBuf,
+    /// The stream ID of the storage.
+    stream_id: u32,
     /// The name of the storage.  The root storage and the outermost prefix
     /// have none.
     name: Option<String>,
 }
 
 impl PathPrefix {
-    fn base(path: PathBuf) -> Arc<PathPrefix> {
-        Arc::new(PathPrefix { parent: None, base: path, name: None })
+    fn base(path: PathBuf, stream_id: u32) -> Arc<PathPrefix> {
+        Arc::new(PathPrefix {
+            parent: None,
+            base: path,
+            stream_id,
+            name: None,
+        })
     }
 
     /// The prefix for what is inside the storage `dir_entry`, which is
@@ -162,6 +253,7 @@ impl PathPrefix {
     fn child(
         parent: &Arc<PathPrefix>,
         dir_entry: &DirEntry,
+        stream_id: u32,
     ) -> Arc<PathPrefix> {
         let name = if dir_entry.obj_type == ObjType::Root {
             None
@@ -171,6 +263,7 @@ impl PathPrefix {
         Arc::new(PathPrefix {
             parent: Some(parent.clone()),
             base: PathBuf::new(),
+            stream_id,
             name,
         })
     }
@@ -242,10 +335,11 @@ impl<'a, F> Entries<'a, F> {
         order: EntriesOrder,
         minialloc: &'a Arc<RwLock<MiniAllocator<F>>>,
         parent_path: PathBuf,
+        parent_id: u32,
         start: u32,
     ) -> Entries<'a, F> {
         let mut entries = Entries { order, minialloc, stack: Vec::new() };
-        let parent = PathPrefix::base(parent_path);
+        let parent = PathPrefix::base(parent_path, parent_id);
         match order {
             EntriesOrder::Nonrecursive => {
                 entries.stack_left_spine(&parent, start);
@@ -282,11 +376,20 @@ impl<'a, F> Iterator for Entries<'a, F> {
                 && dir_entry.obj_type != ObjType::Stream
                 && dir_entry.child != consts::NO_STREAM
             {
-                Some((PathPrefix::child(&parent, dir_entry), dir_entry.child))
+                Some((
+                    PathPrefix::child(&parent, dir_entry, stream_id),
+                    dir_entry.child,
+                ))
             } else {
                 None
             };
-            let entry = Entry::new_in_storage(dir_entry, Some(parent.clone()));
+            let id = EntryId {
+                generation: minialloc.generation(),
+                parent_id: parent.stream_id,
+                stream_id,
+            };
+            let entry =
+                Entry::new_in_storage(dir_entry, Some(parent.clone()), id);
             (entry, dir_entry.right_sibling, children)
         };
         if visit_siblings {
@@ -382,6 +485,7 @@ mod tests {
             EntriesOrder::Nonrecursive,
             &minialloc,
             PathBuf::from("/"),
+            0,
             5,
         )
         .collect();
@@ -406,6 +510,7 @@ mod tests {
             EntriesOrder::Nonrecursive,
             &minialloc,
             PathBuf::from("/3"),
+            3,
             8,
         )
         .collect();
@@ -423,6 +528,7 @@ mod tests {
             EntriesOrder::Preorder,
             &minialloc,
             PathBuf::from("/"),
+            0,
             0,
         )
         .collect();
@@ -451,6 +557,7 @@ mod tests {
             EntriesOrder::Preorder,
             &minialloc,
             PathBuf::from("/"),
+            0,
             3,
         )
         .collect();
