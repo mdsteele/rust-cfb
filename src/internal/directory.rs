@@ -3,8 +3,9 @@ use crate::internal::{
     SectorInit, Timestamp, Validation, Version,
 };
 use crate::WriteLeNumber;
-use fnv::{FnvHashMap, FnvHashSet};
+use fnv::FnvHashSet;
 use std::cmp::Ordering;
+use std::collections::HashMap;
 use std::io::{self, Seek, Write};
 
 //===========================================================================//
@@ -46,7 +47,11 @@ pub struct Directory<F> {
     /// written by other implementations often have unbalanced sibling trees,
     /// which would make a lookup by walking the tree cost `O(siblings)`; the
     /// index makes it `O(1)` whatever shape the tree is in.
-    name_index: FnvHashMap<(u32, Vec<u16>), u32>,
+    ///
+    /// The names come from the file, so this needs the randomly seeded hasher
+    /// of the standard library: with a fixed one like FNV, a file can hold
+    /// names chosen to collide, which makes opening it `O(entries²)`.
+    name_index: HashMap<(u32, Vec<u16>), u32>,
     /// Stream IDs of the storages whose sibling tree isn't in name order,
     /// which Permissive accepts. Lookups go through `name_index` and don't
     /// mind; inserting or removing walks the tree as a search tree, so
@@ -66,7 +71,7 @@ impl<F> Directory<F> {
             dir_entries,
             dir_sector_ids: Vec::new(),
             free_entries: Vec::new(),
-            name_index: FnvHashMap::default(),
+            name_index: HashMap::new(),
             misordered: FnvHashSet::default(),
         };
         directory.drop_root_siblings(validation)?;
@@ -116,7 +121,7 @@ impl<F> Directory<F> {
     /// which Strict rejects in `validate`; under Permissive one of them
     /// can't be found by name.
     fn build_name_index(&mut self) {
-        let mut index = FnvHashMap::default();
+        let mut index = HashMap::new();
         let mut stack = vec![(consts::ROOT_STREAM_ID, consts::ROOT_STREAM_ID)];
         while let Some((stream_id, parent_id)) = stack.pop() {
             let dir_entry = self.dir_entry(stream_id);
@@ -1145,6 +1150,32 @@ mod tests {
             DirEntry::new("B", ObjType::Stream, Timestamp::zero());
         duplicate.color = Color::Black;
         vec![root_entry, top, left, duplicate]
+    }
+
+    /// A file must not be able to hold names that are known to collide in the
+    /// name index, so each index has to hash the same names differently,
+    /// which shows in the order it holds them in.
+    #[test]
+    fn name_index_is_randomly_seeded() {
+        let mut entries = vec![DirEntry::empty_root_entry()];
+        entries[0].child = 1;
+        for i in 1..=100 {
+            let mut entry = DirEntry::new(
+                &format!("{:03}", i),
+                ObjType::Stream,
+                Timestamp::zero(),
+            );
+            entry.color = Color::Black;
+            if i < 100 {
+                entry.right_sibling = i + 1;
+            }
+            entries.push(entry);
+        }
+        let order = |entries: Vec<DirEntry>| -> Vec<u32> {
+            let directory = make_directory(entries, Validation::Strict);
+            directory.name_index.values().copied().collect()
+        };
+        assert_ne!(order(entries.clone()), order(entries));
     }
 
     #[test]
