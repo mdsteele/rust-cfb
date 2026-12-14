@@ -97,7 +97,15 @@ impl<'a, F: Read + Write + Seek> MiniChain<'a, F> {
             }
             self.zero_tail(new_len)?;
         } else {
+            // Free mini sectors can hold old data if another program freed
+            // them, as Windows doesn't wipe them.
+            let old_len = self.len();
             self.extend_by(new_num_sectors - self.sector_ids.len())?;
+            let zeros = vec![0u8; (self.len() - old_len) as usize];
+            let offset_from_start = self.offset_from_start;
+            self.offset_from_start = old_len;
+            self.write_all(&zeros)?;
+            self.offset_from_start = offset_from_start;
         }
         Ok(())
     }

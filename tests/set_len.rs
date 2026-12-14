@@ -177,3 +177,68 @@ fn grow_in_a_reused_mini_sector_reads_zeros() {
     comp.open_stream("/s").unwrap().set_len(128).unwrap();
     assert_eq!(read_tail(&mut comp, 100), vec![0u8; 28]);
 }
+
+/// A file with `/s` (64 bytes of 0xCD) that had a stream of 0xAB bytes
+/// removed, whose data is still in the free space: unlike this crate, Windows
+/// doesn't wipe that.  With `last`, the removed stream was at the end of the
+/// mini stream, which then got shorter.
+fn file_with_old_data(last: bool) -> Vec<u8> {
+    let mut comp = CompoundFile::create_with_version(
+        Version::V3,
+        Cursor::new(Vec::new()),
+    )
+    .expect("create");
+    comp.create_stream("/s").unwrap().write_all(&[0xCD; 64]).unwrap();
+    comp.create_stream("/old").unwrap().write_all(&[0xAB; 4000]).unwrap();
+    if !last {
+        comp.create_stream("/z").unwrap().write_all(&[0xEF; 64]).unwrap();
+    }
+    comp.flush().unwrap();
+    let before = comp.into_inner().into_inner();
+    let mut comp =
+        CompoundFile::open_strict(Cursor::new(before.clone())).expect("open");
+    comp.remove_stream("/old").unwrap();
+    let mut bytes = comp.into_inner().into_inner();
+    for (byte, &old) in bytes.iter_mut().zip(&before) {
+        if old == 0xAB {
+            *byte = old;
+        }
+    }
+    bytes
+}
+
+#[test]
+fn grow_into_free_mini_sectors_with_old_data_reads_zeros() {
+    for last in [false, true] {
+        for len in [65, 128, 1000, 4000, 4095, 5000] {
+            let cursor = Cursor::new(file_with_old_data(last));
+            let mut comp = CompoundFile::open_strict(cursor).expect("open");
+            comp.open_stream("/s").unwrap().set_len(len as u64).unwrap();
+            assert_eq!(read_tail(&mut comp, 0)[..64], [0xCD; 64]);
+            assert_eq!(read_tail(&mut comp, 64), vec![0u8; len - 64]);
+        }
+    }
+}
+
+#[test]
+fn set_len_of_a_new_stream_over_old_data_reads_zeros() {
+    for last in [false, true] {
+        for len in [1, 64, 1000, 4095, 5000] {
+            let cursor = Cursor::new(file_with_old_data(last));
+            let mut comp = CompoundFile::open_strict(cursor).expect("open");
+            comp.create_stream("/s").unwrap().set_len(len as u64).unwrap();
+            assert_eq!(read_tail(&mut comp, 0), vec![0u8; len]);
+        }
+    }
+}
+
+#[test]
+fn grow_after_a_write_over_old_data_reads_zeros() {
+    for last in [false, true] {
+        let cursor = Cursor::new(file_with_old_data(last));
+        let mut comp = CompoundFile::open_strict(cursor).expect("open");
+        comp.create_stream("/s").unwrap().write_all(&[0xCD; 100]).unwrap();
+        comp.open_stream("/s").unwrap().set_len(1000).unwrap();
+        assert_eq!(read_tail(&mut comp, 100), vec![0u8; 900]);
+    }
+}
