@@ -276,6 +276,15 @@ impl DirEntry {
                 malformed!("non-zero storage stream length: {}", stream_len);
             }
             stream_len = 0;
+        } else if obj_type == ObjType::Stream && stream_len == 0 {
+            // An empty stream has no sectors, so its start sector should be
+            // END_OF_CHAIN.  The spec doesn't say so, but Windows always
+            // writes that, and given another value, removing the stream
+            // there fails or frees the sectors of another stream.
+            if validation.is_strict() && start_sector != consts::END_OF_CHAIN {
+                malformed!("empty stream has start sector {}", start_sector);
+            }
+            start_sector = consts::END_OF_CHAIN;
         }
 
         Ok(DirEntry {
