@@ -441,7 +441,7 @@ fn stream_capacity<F: Read + Seek>(
     if start_sector == consts::END_OF_CHAIN {
         Ok(0)
     } else if stream_len < consts::MINI_STREAM_CUTOFF as u64 {
-        Ok(minialloc.open_mini_chain(start_sector)?.len())
+        Ok(minialloc.open_mini_chain_for_read(start_sector, stream_len)?.len())
     } else {
         Ok(minialloc.open_chain(start_sector, SectorInit::Zero)?.len())
     }
@@ -471,7 +471,8 @@ fn read_data_from_stream<F: Read + Seek>(
     if num_bytes > 0 {
         let end = buf_offset_from_start + num_bytes as u64;
         if stream_len < consts::MINI_STREAM_CUTOFF as u64 {
-            let mut chain = minialloc.open_mini_chain(start_sector)?;
+            let mut chain =
+                minialloc.open_mini_chain_for_read(start_sector, end)?;
             check_chain_holds(stream_len, chain.len(), end)?;
             chain.seek(SeekFrom::Start(buf_offset_from_start))?;
             chain.read_exact(&mut buf[..num_bytes])?;

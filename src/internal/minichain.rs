@@ -14,10 +14,23 @@ impl<'a, F> MiniChain<'a, F> {
         minialloc: &'a mut MiniAllocator<F>,
         start_sector_id: u32,
     ) -> io::Result<MiniChain<'a, F>> {
+        MiniChain::with_max_sectors(minialloc, start_sector_id, usize::MAX)
+    }
+
+    /// Opens only the first `max_sectors` mini sectors of the chain, without
+    /// walking the rest.  Such a chain must only be read: changing it would
+    /// lose track of the mini sectors left out.
+    pub fn with_max_sectors(
+        minialloc: &'a mut MiniAllocator<F>,
+        start_sector_id: u32,
+        max_sectors: usize,
+    ) -> io::Result<MiniChain<'a, F>> {
         let mut sector_ids = Vec::<u32>::new();
         let mut current_sector_id = start_sector_id;
         let first_sector_id = start_sector_id;
-        while current_sector_id != consts::END_OF_CHAIN {
+        while current_sector_id != consts::END_OF_CHAIN
+            && sector_ids.len() < max_sectors
+        {
             sector_ids.push(current_sector_id);
             current_sector_id =
                 minialloc.next_mini_sector(current_sector_id)?;
