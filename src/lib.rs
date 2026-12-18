@@ -60,8 +60,8 @@ use uuid::Uuid;
 use crate::internal::consts;
 use crate::internal::DEFAULT_STREAM_MAX_BUFFER_SIZE;
 use crate::internal::{
-    Allocator, DirEntry, Directory, EntriesOrder, Header, MiniAllocator,
-    ObjType, SectorInit, Sectors, Timestamp, Validation,
+    Allocator, DirEntry, Directory, EntriesOrder, EntryId, Header,
+    MiniAllocator, ObjType, SectorInit, Sectors, Timestamp, Validation,
 };
 pub use crate::internal::{Entries, Entry, Stream, Version};
 
@@ -217,7 +217,13 @@ impl<F> CompoundFile<F> {
     /// Returns information about the root storage object.  This is equivalent
     /// to `self.entry("/").unwrap()` (but always succeeds).
     pub fn root_entry(&self) -> Entry {
-        Entry::new(self.minialloc().root_dir_entry(), PathBuf::from("/"))
+        let minialloc = self.minialloc();
+        let id = EntryId {
+            generation: minialloc.generation(),
+            parent_id: consts::ROOT_STREAM_ID,
+            stream_id: consts::ROOT_STREAM_ID,
+        };
+        Entry::new(minialloc.root_dir_entry(), PathBuf::from("/"), id)
     }
 
     /// Given a path within the compound file, get information about that
@@ -227,13 +233,66 @@ impl<F> CompoundFile<F> {
     }
 
     fn entry_with_path(&self, path: &Path) -> io::Result<Entry> {
-        let names = internal::path::name_chain_from_path(path)?;
+        let mut names = internal::path::name_chain_from_path(path)?;
         let path = internal::path::path_from_name_chain(&names);
         let stream_id = match self.stream_id_for_name_chain(&names) {
             Some(stream_id) => stream_id,
             None => not_found!("no such object: {:?}", path),
         };
-        Ok(Entry::new(self.minialloc().dir_entry(stream_id), path))
+        names.pop();
+        let parent_id = self.stream_id_for_name_chain(&names).unwrap();
+        let minialloc = self.minialloc();
+        let id = EntryId {
+            generation: minialloc.generation(),
+            parent_id,
+            stream_id,
+        };
+        Ok(Entry::new(minialloc.dir_entry(stream_id), path, id))
+    }
+
+    /// Returns the object called `name` directly inside the storage that
+    /// `parent` stands for, or `None` if there is none.
+    ///
+    /// This takes one name rather than a path, so `.`, `..` and the empty
+    /// name are names like any other here.  As everywhere, names that only
+    /// differ in case are the same.
+    ///
+    /// ```
+    /// # use std::io::Cursor;
+    /// # let mut comp = cfb::CompoundFile::create(Cursor::new(Vec::new()))?;
+    /// # comp.create_storage("/foo")?;
+    /// # comp.create_stream("/foo/bar")?;
+    /// let foo = comp.child(&comp.root_entry(), "foo").unwrap();
+    /// let bar = comp.child(&foo, "bar").unwrap();
+    /// let stream = comp.open_entry(&bar)?;
+    /// assert!(comp.child(&foo, "baz").is_none());
+    /// # Ok::<(), std::io::Error>(())
+    /// ```
+    pub fn child(&self, parent: &Entry, name: &str) -> Option<Entry> {
+        let (_, parent_id) = self.find_entry(parent).ok()?;
+        let minialloc = self.minialloc();
+        let stream_id = minialloc.stream_id_for_child(parent_id, name)?;
+        let id = EntryId {
+            generation: minialloc.generation(),
+            parent_id,
+            stream_id,
+        };
+        Some(Entry::new_child(minialloc.dir_entry(stream_id), parent, id))
+    }
+
+    /// Returns the stream ID of the storage an entry is in, and its own.
+    fn find_entry(&self, entry: &Entry) -> io::Result<(u32, u32)> {
+        let id = entry.id();
+        if id.generation == self.minialloc().generation() {
+            return Ok((id.parent_id, id.stream_id));
+        }
+        let names = entry.name_chain()?;
+        let Some(stream_id) = self.stream_id_for_name_chain(&names) else {
+            not_found!("no such object: {:?}", entry.name());
+        };
+        let parent_names = &names[..names.len().saturating_sub(1)];
+        let parent_id = self.stream_id_for_name_chain(parent_names).unwrap();
+        Ok((parent_id, stream_id))
     }
 
     /// Returns an iterator over the entries within the root storage object.
@@ -245,6 +304,7 @@ impl<F> CompoundFile<F> {
             EntriesOrder::Nonrecursive,
             &self.minialloc,
             internal::path::path_from_name_chain(&[]),
+            consts::ROOT_STREAM_ID,
             start,
         )
     }
@@ -283,6 +343,7 @@ impl<F> CompoundFile<F> {
             EntriesOrder::Nonrecursive,
             &self.minialloc,
             path,
+            stream_id,
             start,
         ))
     }
@@ -296,6 +357,7 @@ impl<F> CompoundFile<F> {
             EntriesOrder::Preorder,
             &self.minialloc,
             internal::path::path_from_name_chain(&[]),
+            consts::ROOT_STREAM_ID,
             consts::ROOT_STREAM_ID,
         )
     }
@@ -324,10 +386,12 @@ impl<F> CompoundFile<F> {
         };
         names.pop();
         let parent_path = internal::path::path_from_name_chain(&names);
+        let parent_id = self.stream_id_for_name_chain(&names).unwrap();
         Ok(Entries::new(
             EntriesOrder::Preorder,
             &self.minialloc,
             parent_path,
+            parent_id,
             stream_id,
         ))
     }
@@ -406,6 +470,37 @@ impl<F: Seek> CompoundFile<F> {
         };
         if self.minialloc().dir_entry(stream_id).obj_type != ObjType::Stream {
             invalid_input!("not a stream: {:?}", path);
+        }
+        Ok(Stream::new(&self.minialloc, stream_id, self.max_buffer_size))
+    }
+
+    /// Opens the stream that an entry of this compound file stands for, for
+    /// reading and/or writing (depending on what the underlying file
+    /// supports).
+    ///
+    /// Unlike opening its [path](Entry::path), this takes names exactly as
+    /// they are stored, so it also opens a stream if its name, or that of a
+    /// storage above it, is `.`, `..` or empty.  It doesn't get slower with
+    /// the nesting depth either, unless something was removed since the entry
+    /// was read.  An entry whose object was replaced by another one of the
+    /// same name stands for the new one.
+    ///
+    /// ```
+    /// # use std::io::{Cursor, Read, Write};
+    /// # let mut comp = cfb::CompoundFile::create(Cursor::new(Vec::new()))?;
+    /// # comp.create_stream("/foo")?.write_all(b"data")?;
+    /// let entries: Vec<cfb::Entry> = comp.walk().collect();
+    /// for entry in entries.iter().filter(|entry| entry.is_stream()) {
+    ///     let mut data = Vec::new();
+    ///     comp.open_entry(entry)?.read_to_end(&mut data)?;
+    /// #   assert_eq!(data, b"data");
+    /// }
+    /// # Ok::<(), std::io::Error>(())
+    /// ```
+    pub fn open_entry(&mut self, entry: &Entry) -> io::Result<Stream<F>> {
+        let (_, stream_id) = self.find_entry(entry)?;
+        if self.minialloc().dir_entry(stream_id).obj_type != ObjType::Stream {
+            invalid_input!("not a stream: {:?}", entry.name());
         }
         Ok(Stream::new(&self.minialloc, stream_id, self.max_buffer_size))
     }
@@ -1267,6 +1362,34 @@ impl<F: Read + Write + Seek> CompoundFile<F> {
             minialloc.free_chain(start_sector_id)?;
         }
         minialloc.remove_dir_entry(parent_id, &name)
+    }
+
+    /// Removes the stream, or the empty storage, that an entry of this
+    /// compound file stands for.  Like [`open_entry`](Self::open_entry), this
+    /// takes names exactly as they are stored.
+    pub fn remove_entry(&mut self, entry: &Entry) -> io::Result<()> {
+        let (parent_id, stream_id) = self.find_entry(entry)?;
+        let (obj_type, child) = {
+            let minialloc = self.minialloc();
+            let dir_entry = minialloc.dir_entry(stream_id);
+            (dir_entry.obj_type, dir_entry.child)
+        };
+        match obj_type {
+            ObjType::Root => {
+                invalid_input!("cannot remove the root storage object")
+            }
+            ObjType::Stream => {
+                self.remove_stream_with_id(parent_id, stream_id)
+            }
+            _ => {
+                if child != consts::NO_STREAM {
+                    invalid_input!("storage is not empty: {:?}", entry.name());
+                }
+                let mut minialloc = self.minialloc_mut();
+                let name = minialloc.dir_entry(stream_id).name.clone();
+                minialloc.remove_dir_entry(parent_id, &name)
+            }
+        }
     }
 
     /// Sets the user-defined bitflags for the object at the provided path.
