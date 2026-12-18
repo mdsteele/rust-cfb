@@ -75,6 +75,7 @@ impl<F> Directory<F> {
             misordered: FnvHashSet::default(),
         };
         directory.drop_root_siblings(validation)?;
+        directory.round_up_root_stream_len(validation)?;
         directory.misordered = directory.validate(validation)?;
         directory.dir_sector_ids = directory
             .allocator
@@ -295,6 +296,39 @@ impl<F> Directory<F> {
         Ok(())
     }
 
+    /// The root entry's stream length is the mini stream's, a whole number
+    /// of mini sectors.  Some writers, such as Kurzweil 1000, give it as the
+    /// bytes in use instead, which Windows opens.  Strict rejects such a
+    /// length; Permissive rounds it up to the next mini sector in memory.
+    /// The mini stream's sectors hold whole mini sectors, so the rounded
+    /// length is still within them.  The root entry is written with the
+    /// rounded length with the next change to it.
+    fn round_up_root_stream_len(
+        &mut self,
+        validation: Validation,
+    ) -> io::Result<()> {
+        let Some(root_entry) = self.dir_entries.first_mut() else {
+            return Ok(());
+        };
+        let mini_sector_len = consts::MINI_SECTOR_LEN as u64;
+        if root_entry.stream_len % mini_sector_len == 0 {
+            return Ok(());
+        }
+        let rounded =
+            root_entry.stream_len.checked_next_multiple_of(mini_sector_len);
+        match rounded {
+            Some(rounded) if !validation.is_strict() => {
+                root_entry.stream_len = rounded;
+                Ok(())
+            }
+            _ => malformed!(
+                "root stream len is {}, but should be multiple of {}",
+                root_entry.stream_len,
+                consts::MINI_SECTOR_LEN
+            ),
+        }
+    }
+
     /// Sets the root entry's start sector and stream length, which are the
     /// mini stream's, in memory only.  Permissive validation uses this to
     /// drop mini sectors the mini stream's chain cannot hold; the new values
@@ -314,14 +348,6 @@ impl<F> Directory<F> {
     fn validate(&self, validation: Validation) -> io::Result<FnvHashSet<u32>> {
         if self.dir_entries.is_empty() {
             malformed!("root entry is missing");
-        }
-        let root_entry = self.root_dir_entry();
-        if root_entry.stream_len % consts::MINI_SECTOR_LEN as u64 != 0 {
-            malformed!(
-                "root stream len is {}, but should be multiple of {}",
-                root_entry.stream_len,
-                consts::MINI_SECTOR_LEN
-            );
         }
         let mut misordered = FnvHashSet::default();
         let mut visited = FnvHashSet::default();
@@ -1099,7 +1125,17 @@ mod tests {
         let mut root_entry = DirEntry::empty_root_entry();
         root_entry.start_sector = 2;
         root_entry.stream_len = 147;
-        make_directory(vec![root_entry], Validation::Permissive);
+        make_directory(vec![root_entry], Validation::Strict);
+    }
+
+    #[test]
+    fn unrounded_mini_stream_len_is_rounded_up_under_permissive() {
+        let mut root_entry = DirEntry::empty_root_entry();
+        root_entry.start_sector = 2;
+        root_entry.stream_len = 147;
+        let directory =
+            make_directory(vec![root_entry], Validation::Permissive);
+        assert_eq!(directory.root_dir_entry().stream_len, 192);
     }
 
     #[test]
