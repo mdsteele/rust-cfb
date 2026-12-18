@@ -206,6 +206,41 @@ impl<F> Directory<F> {
         &self.dir_sector_ids
     }
 
+    /// Returns the object `stream_id` and everything below it, each with the
+    /// ID of the storage it is in (`parent_id` for the object itself).  A
+    /// storage comes before what it holds, and siblings are in tree order.
+    pub fn subtree(&self, parent_id: u32, stream_id: u32) -> Vec<(u32, u32)> {
+        let mut subtree = Vec::new();
+        let mut stack = vec![(parent_id, stream_id, false)];
+        while let Some((parent_id, stream_id, visit_siblings)) = stack.pop() {
+            subtree.push((parent_id, stream_id));
+            let dir_entry = self.dir_entry(stream_id);
+            if visit_siblings {
+                self.stack_left_spine(
+                    &mut stack,
+                    parent_id,
+                    dir_entry.right_sibling,
+                );
+            }
+            if dir_entry.obj_type != ObjType::Stream {
+                self.stack_left_spine(&mut stack, stream_id, dir_entry.child);
+            }
+        }
+        subtree
+    }
+
+    fn stack_left_spine(
+        &self,
+        stack: &mut Vec<(u32, u32, bool)>,
+        parent_id: u32,
+        mut stream_id: u32,
+    ) {
+        while stream_id != consts::NO_STREAM {
+            stack.push((parent_id, stream_id, true));
+            stream_id = self.dir_entry(stream_id).left_sibling;
+        }
+    }
+
     /// The stream IDs of all entries other than the root that can be reached
     /// by name, in increasing order.
     pub fn reachable_stream_ids(&self) -> Vec<u32> {

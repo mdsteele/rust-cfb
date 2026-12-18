@@ -129,3 +129,17 @@ fn walk_deeply_nested_storages() {
     assert_eq!(walked[0].path(), inner);
     assert_eq!(walked[1].path(), entries[DEPTH].path());
 }
+
+/// Removing the storages of that file must not build a path for every entry
+/// either.
+#[test]
+fn remove_deeply_nested_storages() {
+    let bytes = file_with_nested_storages(100_000);
+    let mut comp = CompoundFile::open_strict(Cursor::new(bytes)).unwrap();
+    comp.remove_storage_all("/a").unwrap();
+    assert_eq!(comp.walk().count(), 1);
+
+    let bytes = comp.into_inner().into_inner();
+    let comp = CompoundFile::open_strict(Cursor::new(bytes)).unwrap();
+    assert_eq!(comp.walk().count(), 1);
+}

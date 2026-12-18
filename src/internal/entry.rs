@@ -54,6 +54,12 @@ impl Entry {
     }
 
     /// Returns the full path to the object that this entry represents.
+    ///
+    /// An entry keeps its path once this has been called.  Storages can be
+    /// nested without limit, so the paths of all the entries of a crafted
+    /// file can add up to thousands of times its size.  For a file that isn't
+    /// trusted, handle entries one at a time rather than collecting them or
+    /// their paths.
     pub fn path(&self) -> &Path {
         self.path.get_or_init(|| {
             let parent = self.parent.as_ref().expect("entry without path");

@@ -445,6 +445,49 @@ fn remove_storage_all_on_storage() {
 }
 
 #[test]
+fn remove_storage_all_keeps_the_rest() {
+    let cursor = Cursor::new(Vec::new());
+    let mut comp = CompoundFile::create(cursor).expect("create");
+    // Scattered names, so that entries have siblings on both sides and
+    // their stream IDs are not in name order.
+    for i in 0..30 {
+        let dir = format!("/{:02}", i * 7 % 30);
+        comp.create_storage(&dir).unwrap();
+        for j in 0..30 {
+            let path = format!("{}/{:02}", dir, j * 11 % 30);
+            if j % 3 == 0 {
+                comp.create_storage(&path).unwrap();
+                comp.create_stream(format!("{}/x", path)).unwrap();
+            } else {
+                let mut stream = comp.create_stream(&path).unwrap();
+                stream.write_all(&vec![j as u8; 300 * j]).unwrap();
+            }
+        }
+    }
+    let list = |comp: &CompoundFile<Cursor<Vec<u8>>>| -> Vec<_> {
+        comp.walk().map(|entry| entry.path().to_path_buf()).collect()
+    };
+    let mut expected = list(&comp);
+    for i in [15, 0, 29, 8, 16, 14] {
+        let dir = format!("/{:02}", i);
+        comp.remove_storage_all(&dir).unwrap();
+        expected.retain(|path| !path.starts_with(&dir));
+        assert_eq!(list(&comp), expected);
+    }
+
+    let mut comp = CompoundFile::open_strict(comp.into_inner()).expect("open");
+    assert_eq!(list(&comp), expected);
+    for i in (0..30).filter(|i| ![15, 0, 29, 8, 16, 14].contains(i)) {
+        for j in (0..30).filter(|j| j % 3 != 0) {
+            let path = format!("/{:02}/{:02}", i, j * 11 % 30);
+            let mut data = Vec::new();
+            comp.open_stream(&path).unwrap().read_to_end(&mut data).unwrap();
+            assert_eq!(data, vec![j as u8; 300 * j], "{}", path);
+        }
+    }
+}
+
+#[test]
 fn remove_storage_all_on_root() {
     let cursor = Cursor::new(Vec::new());
     let mut comp = CompoundFile::create(cursor).expect("create");

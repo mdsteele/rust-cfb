@@ -602,6 +602,10 @@ impl<F: Write + Seek> MiniAllocator<F> {
         self.directory.insert_dir_entry(parent_id, name, obj_type)
     }
 
+    pub fn subtree(&self, parent_id: u32, stream_id: u32) -> Vec<(u32, u32)> {
+        self.directory.subtree(parent_id, stream_id)
+    }
+
     /// Puts the sibling tree of `parent_id` in name order if it isn't, or
     /// refuses if it can't be; see `Directory::repair_sibling_tree`.
     pub fn repair_sibling_tree(&mut self, parent_id: u32) -> io::Result<()> {
