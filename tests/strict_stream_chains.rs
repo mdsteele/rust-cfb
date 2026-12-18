@@ -182,15 +182,14 @@ fn a_mini_stream_shorter_than_its_chain() {
 }
 
 #[test]
-fn an_empty_stream_with_any_start_sector() {
-    // The spec gives an empty stream's start sector no meaning, so Strict
-    // accepts any value, not only the usual END_OF_CHAIN, and the stream
-    // reads as empty.
+fn an_empty_stream_with_a_start_sector() {
+    // Permissive ignores the start sector: the stream reads as empty.
     let mut bytes = file_with_streams();
     let small = dir_entry(&bytes, 2);
     set_u32(&mut bytes, small + 116, 4_194_304);
     set_u32(&mut bytes, small + 120, 0);
-    let mut comp = CompoundFile::open_strict(Cursor::new(bytes)).unwrap();
+    assert!(CompoundFile::open_strict(Cursor::new(bytes.clone())).is_err());
+    let mut comp = CompoundFile::open(Cursor::new(bytes)).unwrap();
     let mut data = Vec::new();
     comp.open_stream("/small").unwrap().read_to_end(&mut data).unwrap();
     assert!(data.is_empty());
