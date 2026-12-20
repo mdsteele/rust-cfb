@@ -77,6 +77,10 @@ impl<F> MiniAllocator<F> {
         Ok(minialloc)
     }
 
+    pub fn generation(&self) -> usize {
+        self.directory.generation()
+    }
+
     pub fn version(&self) -> Version {
         self.directory.version()
     }

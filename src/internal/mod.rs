@@ -25,7 +25,7 @@ pub use self::chain::Chain;
 pub use self::color::Color;
 pub use self::directory::Directory;
 pub use self::direntry::DirEntry;
-pub use self::entry::{Entries, EntriesOrder, Entry};
+pub use self::entry::{Entries, EntriesOrder, Entry, EntryId};
 pub use self::header::Header;
 pub use self::minialloc::MiniAllocator;
 pub use self::minichain::MiniChain;
